@@ -19,10 +19,10 @@ Command::setIntegration(int integration)
 }
 
 Message
-Command::setShift(int shift)
+Command::setReceiverName(string conf)
 {
-    Message command(REQUEST, "set-shift");
-    command.add_argument<int>(shift);
+    Message command(REQUEST, "set-receiver");
+    command.add_argument<string>(conf);
     return command;
 }
 

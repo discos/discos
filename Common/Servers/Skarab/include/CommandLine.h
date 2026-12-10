@@ -231,8 +231,6 @@ public:
 	 */
 	void setIntegration(const long& integration) throw (BackendsErrors::BackendBusyExImpl, ComponentErrors::ValueOutofRangeExImpl);
 
-	void setShift(const long& shift) throw (BackendsErrors::BackendBusyExImpl);
-	
 	/**
 	 * This methos will changes the current value of the <i>m_enabled</i> array.
 	 * @throw BackendsErrors::BackendBusyExImpl
@@ -458,6 +456,8 @@ public:
     void backendPark() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
 		ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl);
 
+    void freezeCalibration() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
+		ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl);
 
 	/**
 	 * Called by the component to fill the <i>Backends::TMainHeader</i> with the proper informations.
@@ -696,6 +696,8 @@ private:
 
 	double m_TsysRange_freq;
     double m_TsysRange_bw;
+    double m_startFreq;
+    double m_freq;
 
 	/**
 	 * Pointer to the configuration table, every record of the table stores a possible backend setup.

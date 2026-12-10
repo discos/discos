@@ -140,7 +140,7 @@ void SkarabImpl::initialize() throw (ACSErr::ACSbaseExImpl)
     m_parser->add("getRms",new function1<CCommandLine,non_constant,void_type,O<doubleSeq_type> >(line,&CCommandLine::getRms),0 );
     m_parser->add("setTsysRange", new function2<CCommandLine,non_constant,void_type,I<double_type>,I<double_type> >(line,&CCommandLine::setTsysRange),2 );
     m_parser->add("backendPark", new function0<CCommandLine,non_constant, void_type>(line,&CCommandLine::backendPark),0 );
-    m_parser->add("setShift",new function1<CCommandLine,non_constant,void_type,I<long_type> >(line,&CCommandLine::setShift),1);
+    m_parser->add("freezeCalibration", new function0<CCommandLine,non_constant, void_type>(line,&CCommandLine::freezeCalibration),0 );
 
     threadPar.sender=this;
     threadPar.command=m_commandLine;
@@ -812,7 +812,7 @@ void SkarabImpl::setShift(CORBA::Long Shift) throw (CORBA::SystemException,Compo
     AUTO_TRACE("SkarabImpl::setShift()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
-        line->setShift(Shift);
+        //line->setShift(Shift);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         ex.log(LM_DEBUG);

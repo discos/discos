@@ -264,6 +264,19 @@ void CCommandLine::backendPark() throw (BackendsErrors::ConnectionExImpl,Backend
     ACS_LOG(LM_FULL_INFO,"CCommandLine::backendPark()",(LM_NOTICE,"backendPark"));
 }
 
+void CCommandLine::freezeCalibration() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
+        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl)
+{
+    AUTO_TRACE("CCommandLine::freezeCalibration()");
+    try {
+        Message reply = sendBackendCommand(Command::freezeCalibration());
+    }
+    catch (...) {
+        ACS_LOG(LM_FULL_INFO,"CCommandLine::freezeCalibration()",(LM_DEBUG,"freezeCalibration"));
+    }
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::freezeCalibration()",(LM_NOTICE,"freezeCalibration"));
+}
+
 void CCommandLine::stopDataAcquisitionForced() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
         ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl)
 {
@@ -603,52 +616,6 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
             ACS_LOG(LM_FULL_INFO,"CCommandLine::setSection()",(LM_NOTICE,"BACKEND_SKARAB_SET_SECTION ERROR"));
         }
     }
-    //get DDC offset
-    /* try {
-        Message reply = sendBackendCommand(Command::getDDCoffset());
-        if(reply.is_success_reply()) {
-            ddcoffset=(double)reply.get_argument<double>(0);
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::setSection()",(LM_NOTICE,"DDC OFFSET = %f", ddcoffset));
-        }
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::setSection()",(LM_NOTICE,"BACKEND_SKARAB_GET-DDC-OFFSET ERROR"));
-    }
-    if (ddcoffset != 0.0) {
-        loRef = m_receiversBoss->LO ();
-        lo_var = loRef->get_sync (completion.out ());
-        IFNumberRO=m_receiversBoss->IFs();
-        IFNumber=IFNumberRO->get_sync(completion.out()); // number of output IFs of the receiver
-        lo.length(IFNumber);
-        for (int j=0; j<IFNumber; j++) {
-            lo[j] = lo_var[j] + ddcoffset;
-        }
-        BYTE inBuffer[256];
-        sprintf(inBuffer,"setLO=%f\n",lo[0]);
-        bool ans = false;
-        char *ret_val;
-        IRA::CString out;
-        try {
-            ans = m_Scheduler->command ((const char *) inBuffer, ret_val);
-            out = IRA::CString (ret_val);
-        }
-        catch (CORBA::SystemException & ex)
-        {
-            _EXCPT (ComponentErrors::CORBAProblemExImpl, impl,"CExternalClientsSocketServer::cmdToScheduler()");
-            impl.setName (ex._name ());
-            impl.setMinor (ex.minor ());
-            impl.log (LM_ERROR);
-            ret_val = "CORBA Error";
-            out = IRA::CString (ret_val);
-        }
-        catch (...)
-        {
-            _EXCPT (ComponentErrors::UnexpectedExImpl, impl,"CExternalClientsSocketServer::cmdToScheduler()");
-            impl.log (LM_ERROR);
-            ret_val = "Unexpected Error";
-            out = IRA::CString (ret_val);
-        }
-    } */
     }
 }
 
@@ -840,15 +807,16 @@ void CCommandLine::setDefaultConfiguration(const IRA::CString & config) throw (C
         ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ReplyNotValidExImpl,BackendsErrors::BackendFailExImpl)
 {
     AUTO_TRACE("CCommandLine::setDefaultConfiguration()");
-    if (config.Compare("SKARAB_1")==0 || config.Compare("SKARAB_10")==0 || config.Compare("SKARAB_12")==0 || config.Compare("SKARAB_14")==0 || config.Compare("SKARAB_16")==0 || config.Compare("SKARAB_18")==0
-            || config.Compare("SKARAB_20")==0 || config.Compare("SKARAB_22")==0 || config.Compare("SKARAB_24")==0 || config.Compare("SKARAB_26")==0 || config.Compare("SKARAB_28")==0
-	    || config.Compare("SKARAB_30")==0 || config.Compare("SKARAB_32")==0) {
+    if (config.Compare("SKARAB_1")==0 || config.Compare("SKARAB_3")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0 || config.Compare("SKARAB_7")==0 || config.Compare("SKARAB_8")==0 || 
+            config.Compare("SKARAB_9")==0 || config.Compare("SKARAB_10")==0 || config.Compare("SKARAB_12")==0 || config.Compare("SKARAB_14")==0 || config.Compare("SKARAB_16")==0 || config.Compare("SKARAB_18")==0
+	    || config.Compare("SKARAB_20")==0 || config.Compare("SKARAB_22")==0 || config.Compare("SKARAB_24")==0 || config.Compare("SKARAB_26")==0 || config.Compare("SKARAB_28")==0 || config.Compare("SKARAB_30")==0
+        || config.Compare("SKARAB_32") || config.Compare("SKARAB_34")==0) {
         m_inputsNumber=m_sectionsNumber;
     }
-    if (config.Compare("SKARAB_2")==0 || config.Compare("SKARAB_3")==0 || config.Compare("SKARAB_4")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0
+    if (config.Compare("SKARAB_2")==0 || config.Compare("SKARAB_4")==0 || config.Compare("SKARAB_11")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0
             || config.Compare("SKARAB_7")==0 || config.Compare("SKARAB_8")==0 || config.Compare("SKARAB_9")==0 || config.Compare("SKARAB_11")==0 || config.Compare("SKARAB_13")==0
 	    || config.Compare("SKARAB_15")==0 || config.Compare("SKARAB_17")==0 || config.Compare("SKARAB_19")==0 || config.Compare("SKARAB_21")==0 || config.Compare("SKARAB_23")==0
-	    || config.Compare("SKARAB_25")==0 || config.Compare("SKARAB_27")==0 || config.Compare("SKARAB_29")==0 || config.Compare("SKARAB_31")==0) {
+	    || config.Compare("SKARAB_25")==0 || config.Compare("SKARAB_27")==0 || config.Compare("SKARAB_29")==0 || config.Compare("SKARAB_31")==0 || config.Compare("SKARAB_33")==0) {
         m_inputsNumber=m_sectionsNumber;
         m_sectionsNumber=m_sectionsNumber/2;
         m_stokes=true;
@@ -920,6 +888,34 @@ void CCommandLine::setup(const char *conf) throw (BackendsErrors::BackendBusyExI
 	m_sectionsNumber=0;
 	m_inputsNumber=0;
 
+   if (m_recstr.Compare("KKG")==0) {
+                inputs=14;
+                m_freq = 0.0;
+            }
+            if (m_recstr.Compare("CCB")==0) {
+                inputs=2;
+                m_freq = 0.0;
+            }
+            if (m_recstr.Compare("CCG")==0) {
+                inputs=2;
+                m_freq = 0.0;
+            }
+            if (m_recstr.Compare("CHC")==0) {
+                inputs=2;
+                m_freq = 1.0;
+                m_startFreq = 450.0;
+            }
+            if (m_recstr.Compare("CCC")==0) {
+                inputs=2;
+                m_freq = 1.0;
+                m_startFreq = 450.0;
+            }
+            if (m_recstr.Compare("KKC")==0) {
+                inputs=2;
+                m_freq = 1.0;
+                m_startFreq = 1000.0;
+            }
+
     if (!initializeConfiguration(conf)) {
         _EXCPT(BackendsErrors::ConfigurationErrorExImpl,impl,"CCommandLine::setup()");
         throw impl;
@@ -929,34 +925,18 @@ void CCommandLine::setup(const char *conf) throw (BackendsErrors::BackendBusyExI
         Message reply = sendBackendCommand(request);
         if(reply.is_success_reply()) {
             setDefaultConfiguration(conf);
-            if (m_recstr.Compare("KKG")==0) {
-                inputs=14;
-            }
-            if (m_recstr.Compare("CCB")==0) {
-                inputs=2;
-            }
-            if (m_recstr.Compare("CCG")==0) {
-                inputs=2;
-            }
-            if (m_recstr.Compare("CHC")==0) {
-                inputs=2;
-            }
-            if (m_recstr.Compare("CCC")==0) {
-                inputs=2;
-            }
-            if (m_recstr.Compare("KKC")==0) {
-                inputs=2;
-            }
-            m_filter=2350.0;
-            for (int i=0;i<inputs;i++) {
+            //m_filter=2350.0;
+            //for (int i=0;i<inputs;i++) {
             //for (int i=0;i<m_inputsNumber;i++) {
             //for (int i=0;i<2;i++) {
-                m_totalPower->setSection(i,-1, m_filter, -1, -1, -1, -1);
-                ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"TOTALPOWER_FILTER_CONFIGURED %d,FILTER=%lf",i,m_filter));
-            }
+            //    m_totalPower->setSection(i,-1, m_filter, -1, -1, -1, -1);
+            //    ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"TOTALPOWER_FILTER_CONFIGURED %d,FILTER=%lf",i,m_filter));
+            //}
         }
+        Message request2 = Command::setReceiverName(string((const char*)m_recstr));
+        Message reply2 = sendBackendCommand(request2);
         ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"BACKEND_SKARAB_INITIALIZED, CONFIGURATION: %s",conf));
-	ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"BACKEND_SKARAB_INITIALIZED, inputs: %d , sections: %d",m_inputsNumber,m_sectionsNumber));
+	    ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"BACKEND_SKARAB_INITIALIZED, inputs: %d , sections: %d",m_inputsNumber,m_sectionsNumber));
         m_SkarabInitialized = true;
     }
     catch (...) {
@@ -1142,7 +1122,7 @@ void CCommandLine::setEnabled(const ACS::longSeq& en) throw (BackendsErrors::Bac
                     throw impl;
                 }
             }
-            if ((m_recstr.Compare("CCB")==0) || (m_recstr.Compare("CCG")==0) || (m_recstr.Compare("CHC")==0) || (m_recstr.Compare("KKC")==0)) {
+            if ((m_recstr.Compare("CCB")==0) || (m_recstr.Compare("CCG")==0) || (m_recstr.Compare("CHC")==0) || (m_recstr.Compare("KKC")==0) || (m_recstr.Compare("CCC")==0)) {
                 if (en[0] != 0) {
                     _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setEnabled()");
                     impl.setValueName("feed");
@@ -1212,17 +1192,6 @@ void CCommandLine::setIntegration(const long& integration)  throw (BackendsError
         _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setIntegration()");
         impl.setValueName("integration");
         throw impl;
-    }
-}
-
-void CCommandLine::setShift(const long& shift)  throw (BackendsErrors::BackendBusyExImpl)
-{
-    AUTO_TRACE("CCommandLine::setShift()");
-    Message request = Command::setShift(shift);
-    Message reply = sendBackendCommand(request);
-    if (reply.is_success_reply()) {
-        // TBD
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::setShift()",(LM_NOTICE,"SHIFT is now %ld",shift));
     }
 }
 
@@ -1857,10 +1826,12 @@ bool CCommandLine::initializeConfiguration(const IRA::CString & config) throw (C
     for (i=0;i<m_sectionsNumber;i++) {
         //m_sampleRate[i]=DEFAULT_SAMPLE_RATE;
         m_sampleRate[i]=2*m_bandWidth[i];
-        if (m_bandWidth[i] == 1400.0)
+        //if (m_bandWidth[i] == 1400.0)
+        if (m_freq == 0.0) //m_bandWidth[i] == 1400.0)
             m_frequency[i] = 0.0;
         else
-            m_frequency[i]=STARTFREQUENCY-m_bandWidth[i]/2.;
+            //m_frequency[i]=STARTFREQUENCY-m_bandWidth[i]/2.;
+            m_frequency[i]=m_startFreq-m_bandWidth[i]/2.;
         //m_bins[i]=BINSNUMBER;
         m_enabled[i]=true;
         m_tsys[i]=0.0;
