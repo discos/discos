@@ -100,6 +100,8 @@ class CSenderThread;
 class SkarabImpl: public virtual BulkDataSenderDefaultImpl, public virtual POA_Backends::Skarab
 {
 public: 
+	virtual void connect(bulkdata::BulkDataReceiver_ptr receiver);
+	virtual void disconnect();
 	/** 
 	* Constructor.
 	* @param CompName component's name. This is also the name that will be used to find the configuration data for the component in the Configuration Database.
@@ -507,6 +509,7 @@ private:
 	CControlThread *m_controlThread;
 	//IRA::CSocket m_dataLine;
 	bool m_initialized;
+	bool m_pointingRecorder;
 	SimpleParser::CParser<CCommandLine> * m_parser;
 	
 	void deleteAll();

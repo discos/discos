@@ -27,6 +27,7 @@ CDataCollection::CDataCollection()
 	m_lastScanPointing=false;
 	m_lastScanFocus=false;
 	m_errorDetected=false;
+	m_pointingTpiStream=false;
 	m_lastTarget="";
 	m_HPBW= m_amplitude=m_peakOffset=m_offSet=m_slope= m_sourceFlux=0.0;
 	m_scanAxis=Management::MNG_NO_AXIS;
@@ -46,6 +47,8 @@ void CDataCollection::saveMainHeaders(Backends::TMainHeader const * h,
 	if (m_sectionH!=NULL) delete[] m_sectionH;
 	m_sectionH=new Backends::TSectionHeader[m_mainH.sections];
 	memcpy(m_sectionH,ch,sizeof(Backends::TSectionHeader)*m_mainH.sections);
+	m_pointingTpiStream = !m_mainH.noData && m_mainH.integration == 0 &&
+	                      m_mainH.sections > 0 && m_sectionH[0].bins == 0;
 	m_ready=true; // main headers are saved....before that no activity can take place
 }
 
@@ -91,6 +94,13 @@ void CDataCollection::startStopStage()
 {
 	baci::ThreadSyncGuard guard(&m_mutex);
 	if (m_running) m_stop=true;
+	else if (isPointingTpiStream()) {
+		if (m_start) m_stop=true;
+		else {
+			m_subScanHeader=false;
+			m_status=Management::MNG_WARNING;
+		}
+	}
 }
 
 void CDataCollection::startRunnigStage()

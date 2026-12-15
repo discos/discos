@@ -147,6 +147,8 @@ public:
 	 * Call this function to know if the baceknd is busy or not. This function is remapped on the BUSY field of the backed status
 	 */
 	bool getIsBusy() const { return (m_backendStatus & (1 << BUSY)); }
+	void setPointingSampling(bool sampling);
+	void finishPointing();
 
 	/**
 	 * Call this function in order to get the attenuation values for each input.

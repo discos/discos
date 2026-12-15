@@ -36,6 +36,14 @@ Command::getTpi(double frequency, double bandwidth)
 }
 
 Message
+Command::getCalibrationData(long feed)
+{
+    Message command(REQUEST, "get-calibration-data");
+    command.add_argument<long>(feed);
+    return command;
+}
+
+Message
 Command::start(unsigned long long utctimestamp)
 {
     Message command(REQUEST, "start");

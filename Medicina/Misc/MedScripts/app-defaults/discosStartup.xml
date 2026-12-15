@@ -155,6 +155,15 @@
             <remoteAccount>discos</remoteAccount>
         </container>        
         <container>
+            <name>SkarabContainer</name>
+            <type>cpp</type>
+            <heapSizeMB></heapSizeMB>
+            <useDedicatedSettings>true</useDedicatedSettings>
+            <scriptBase>0</scriptBase>
+            <remoteHost>MASTERHOST</remoteHost>
+            <remoteAccount>discos</remoteAccount>
+        </container>
+        <container>
             <name>XContainer</name>
             <type>cpp</type>
             <heapSizeMB></heapSizeMB>

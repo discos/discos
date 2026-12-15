@@ -230,6 +230,25 @@ void CCommandLine::stopDataAcquisition() throw (BackendsErrors::ConnectionExImpl
     clearStatusField(CCommandLine::SUSPEND); // unsets the component status to transfer job suspended......
 }
 
+void CCommandLine::setPointingSampling(bool sampling)
+{
+    if (sampling) {
+        clearStatusField(SUSPEND);
+        setStatusField(SAMPLING);
+    }
+    else {
+        clearStatusField(SAMPLING);
+        setStatusField(SUSPEND);
+    }
+}
+
+void CCommandLine::finishPointing()
+{
+    clearStatusField(BUSY);
+    clearStatusField(SUSPEND);
+    clearStatusField(SAMPLING);
+}
+
 void CCommandLine::endSchedule() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
         ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl)
 {
@@ -812,6 +831,7 @@ void CCommandLine::setDefaultConfiguration(const IRA::CString & config) throw (C
 	    || config.Compare("SKARAB_20")==0 || config.Compare("SKARAB_22")==0 || config.Compare("SKARAB_24")==0 || config.Compare("SKARAB_26")==0 || config.Compare("SKARAB_28")==0 || config.Compare("SKARAB_30")==0
         || config.Compare("SKARAB_32") || config.Compare("SKARAB_34")==0) {
         m_inputsNumber=m_sectionsNumber;
+        m_stokes=false;
     }
     if (config.Compare("SKARAB_2")==0 || config.Compare("SKARAB_4")==0 || config.Compare("SKARAB_11")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0
             || config.Compare("SKARAB_7")==0 || config.Compare("SKARAB_8")==0 || config.Compare("SKARAB_9")==0 || config.Compare("SKARAB_11")==0 || config.Compare("SKARAB_13")==0

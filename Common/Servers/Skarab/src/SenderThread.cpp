@@ -4,11 +4,51 @@
 #include "CommandLine.h"
 #include "SenderThread.h"
 #include <LogFilter.h>
+#include <Definitions.h>
+#include <ace/SOCK_Connector.h>
+#include <chrono>
+#include <cmath>
+#include <limits>
 
 _IRA_LOGFILTER_IMPORT;
 
-CSenderThread::CSenderThread(const ACE_CString& name,TSenderParameter  *par, 
-			const ACS::TimeInterval& responseTime,const ACS::TimeInterval& sleepTime) : ACS::Thread(name,responseTime,sleepTime)
+namespace {
+const std::chrono::microseconds pointingTimeoutUs(250000);
+const ACE_Time_Value pointingTimeout(0, pointingTimeoutUs.count());
+
+DiscosBackend::Message readPointingReply(ACE_SOCK_Stream& socket)
+{
+	const auto deadline = std::chrono::steady_clock::now() + pointingTimeoutUs;
+	std::string line;
+	char byte;
+	while (line.size() < RECBUFFERSIZE) {
+		const auto remainingUs = std::chrono::duration_cast<std::chrono::microseconds>(deadline - std::chrono::steady_clock::now());
+		const ACE_Time_Value remaining(0, remainingUs.count());
+		if (remainingUs.count() <= 0 || socket.recv(&byte, 1, &remaining) != 1) {
+			throw std::runtime_error("Timeout or disconnected while reading the SKARAB reply");
+		}
+		line += byte;
+		if (byte == '\n') {
+			if (line.size() < 2 || line[line.size() - 2] != '\r') {
+				throw std::runtime_error("Invalid SKARAB reply terminator");
+			}
+			return DiscosBackend::Message(line.substr(0, line.size() - 1), true);
+		}
+	}
+	throw std::runtime_error("SKARAB reply exceeds the maximum length");
+}
+
+template <typename T>
+bool parseSampleField(const std::string& field, T& value)
+{
+	std::istringstream input(field);
+	return (input >> value) && (input >> std::ws).eof();
+}
+}
+
+CSenderThread::CSenderThread(const ACE_CString& name,TSenderParameter  *par,
+			const ACS::TimeInterval& responseTime,const ACS::TimeInterval& sleepTime) : ACS::Thread(name,responseTime,sleepTime),
+	m_pointingFeed(0), m_pointingActive(false), m_pointingStartTime(0), m_lastPointingTime(0)
 {
 	AUTO_TRACE("CSenderThread::CSenderThread()");
 	m_sender=par->sender;
@@ -35,6 +75,7 @@ CSenderThread::CSenderThread(const ACE_CString& name,TSenderParameter  *par,
 CSenderThread::~CSenderThread()
 {
 	AUTO_TRACE("CSenderThread::~CSenderThread()");
+	stopPointing();
 	if (m_inputBuffer) delete[] m_inputBuffer;
 	if (m_tempBuffer) delete[] m_tempBuffer;
 	if (m_zeroBuffer) delete[] m_zeroBuffer;
@@ -60,6 +101,13 @@ void CSenderThread::closeSocket()
  
 void CSenderThread::runLoop()
 {
+	if (m_pointingActive) {
+		pollPointing();
+		return;
+	}
+	if (!m_go) {
+		return;
+	}
 	IRA::CError err;
 	IRA::CSecAreaResourceWrapper<CCommandLine> cmd=m_commandLine->Get();
 	if (cmd->m_reiniting) {
@@ -156,6 +204,131 @@ void CSenderThread::runLoop()
 		}
 	}
     */
+}
+
+void CSenderThread::preparePointing(const Backends::TMainHeader& header, const Backends::TSectionHeader* sections)
+{
+	std::lock_guard<std::mutex> lock(m_pointingMutex);
+	if (header.sections <= 0 || header.sections > MAX_SECTION_NUMBER) {
+		throw std::runtime_error("Configure at least one SKARAB section before pointing");
+	}
+	m_pointingFeed = sections[0].feed;
+	m_pointingIFs.clear();
+	for (long section = 0; section < header.sections; ++section) {
+		if (sections[section].feed != m_pointingFeed) {
+			throw std::runtime_error("SKARAB pointing requires a single feed");
+		}
+		if (sections[section].inputs < 1 || sections[section].inputs > 2) {
+			throw std::runtime_error("Invalid input count in the SKARAB section header");
+		}
+		for (long input = 0; input < sections[section].inputs; ++input) {
+			const long ifIndex = sections[section].IF[input];
+			if (ifIndex < 0 || ifIndex >= 2) {
+				throw std::runtime_error("Invalid IF in the SKARAB section header");
+			}
+			m_pointingIFs.push_back(ifIndex);
+		}
+	}
+	std::vector<char> pointingHeader(sizeof(header) + header.sections * sizeof(*sections));
+	memcpy(pointingHeader.data(), &header, sizeof(header));
+	memcpy(pointingHeader.data() + sizeof(header), sections, header.sections * sizeof(*sections));
+
+	// Probe the command before reporting a prepared transfer to the Scheduler.
+	double power[2];
+	try {
+		readPointingSample(power);
+		m_sender->getSender()->startSend(FLOW_NUMBER, pointingHeader.data(), pointingHeader.size());
+	}
+	catch (...) {
+		m_pointingSocket.close();
+		throw;
+	}
+}
+
+void CSenderThread::startPointing(ACS::Time startTime)
+{
+	std::lock_guard<std::mutex> lock(m_pointingMutex);
+	m_pointingStartTime = startTime ? startTime : IRA::CIRATools::getACSTime();
+	m_lastPointingTime = 0;
+	m_pointingActive = true;
+}
+
+void CSenderThread::stopPointing()
+{
+	m_pointingActive = false;
+	std::lock_guard<std::mutex> lock(m_pointingMutex);
+	m_pointingSocket.close();
+}
+
+ACS::Time CSenderThread::readPointingSample(double (&power)[2])
+{
+	if (m_pointingSocket.get_handle() == ACE_INVALID_HANDLE) {
+		const ACE_INET_Addr address(m_configuration->getPort(), (const char*)m_configuration->getAddress());
+		ACE_SOCK_Connector connector;
+		if (connector.connect(m_pointingSocket, address, &pointingTimeout) == -1) {
+			throw std::runtime_error("Cannot connect to the SKARAB pointing socket");
+		}
+		DiscosBackend::Message greeting = readPointingReply(m_pointingSocket);
+		if (!greeting.is_valid_reply_for(DiscosBackend::Command::version()) || !greeting.is_success_reply()) {
+			throw std::runtime_error("Invalid SKARAB protocol greeting");
+		}
+	}
+
+	DiscosBackend::Message request = DiscosBackend::Command::getCalibrationData(m_pointingFeed);
+	const std::string line = request.toString(true);
+	if (m_pointingSocket.send_n(line.data(), line.size(), &pointingTimeout) != static_cast<ssize_t>(line.size())) {
+		throw std::runtime_error("Cannot request a SKARAB pointing sample");
+	}
+	DiscosBackend::Message reply = readPointingReply(m_pointingSocket);
+	const std::vector<std::string> fields = reply.get_arguments();
+	if (!reply.is_valid_reply_for(request) || !reply.is_success_reply()) {
+		throw std::runtime_error(fields.empty() ? "SKARAB rejected get-calibration-data" : fields[0]);
+	}
+
+	ACS::Time unixTicks = 0;
+	if (fields.size() != 3 || fields[0].empty() || fields[0][0] == '-' ||
+		!parseSampleField(fields[0], unixTicks) || unixTicks == 0 ||
+		unixTicks > std::numeric_limits<ACS::Time>::max() - ACSTIME2UNIXEPOCHOFFSET ||
+		!parseSampleField(fields[1], power[0]) || !parseSampleField(fields[2], power[1]) ||
+		!std::isfinite(power[0]) || !std::isfinite(power[1]) || power[0] < 0 || power[1] < 0) {
+		throw std::runtime_error("Invalid timestamp or power in the SKARAB pointing sample");
+	}
+	return unixTicks + ACSTIME2UNIXEPOCHOFFSET;
+}
+
+void CSenderThread::pollPointing()
+{
+	std::lock_guard<std::mutex> lock(m_pointingMutex);
+	if (!m_pointingActive || IRA::CIRATools::getACSTime() < m_pointingStartTime) {
+		return;
+	}
+	try {
+		double power[2];
+		const ACS::Time time = readPointingSample(power);
+		if (!m_pointingActive || time < m_pointingStartTime || time <= m_lastPointingTime) {
+			return;
+		}
+		if (time > IRA::CIRATools::getACSTime() + pointingTimeoutUs.count() * 10) {
+			throw std::runtime_error("SKARAB pointing timestamp is ahead of the DISCOS clock");
+		}
+		Backends::TDumpHeader header = {};
+		header.time = time;
+		header.dumpSize = m_pointingIFs.size() * sizeof(double);
+		ACE_Message_Block dump(sizeof(header) + header.dumpSize);
+		dump.copy(reinterpret_cast<const char*>(&header), sizeof(header));
+		for (const long ifIndex : m_pointingIFs) {
+			dump.copy(reinterpret_cast<const char*>(&power[ifIndex]), sizeof(double));
+		}
+		m_sender->getSender()->sendData(FLOW_NUMBER, &dump);
+		m_lastPointingTime = time;
+	}
+	catch (const std::exception& ex) {
+		m_pointingSocket.close();
+		_IRA_LOGFILTER_LOG(LM_WARNING, "CSenderThread::pollPointing()", ex.what());
+	}
+	catch (...) {
+		_IRA_LOGFILTER_LOG(LM_WARNING, "CSenderThread::pollPointing()", "SKARAB_POINTING_PUBLISH_FAILED");
+	}
 }
 
 void CSenderThread::saveDataHeader(Backends::TMainHeader* mH,Backends::TSectionHeader* cH)

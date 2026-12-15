@@ -18,6 +18,8 @@ namespace DiscosBackend{
             static Message getIntegration(){return Message(REQUEST, "get-integration");};
             static Message setIntegration(int integration);
             static Message getTpi(double frequency = 0, double bandwidth = 0);
+            // Reply: integration midpoint in 100 ns Unix ticks, then IF 0 and IF 1 in counts.
+            static Message getCalibrationData(long feed);
             static Message getTp0(){return Message(REQUEST, "get-tp0");};
             static Message time(){return Message(REQUEST, "time");};
             static Message start(unsigned long long utctimestamp = 0);

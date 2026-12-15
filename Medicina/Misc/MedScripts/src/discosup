@@ -62,6 +62,8 @@ ssh -f -l discos MASTERHOST "/bin/bash --login -c 'acsStartContainer -cpp Calibr
 echo "...CalibrationToolContainer!"
 ssh -f -l discos MASTERHOST "/bin/bash --login -c 'acsStartContainer -cpp PointContainer > /dev/null 2>&1 &'"
 echo "...PointContainer!"
+ssh -f -l discos MASTERHOST "/bin/bash --login -c 'acsStartContainer -cpp SkarabContainer > /dev/null 2>&1 &'"
+echo "...SkarabContainer!"
 ssh -f -l discos MASTERHOST "/bin/bash --login -c 'acsStartContainer -cpp ExternalClientsContainer > /dev/null 2>&1 &'"
 echo "...ExternalClientsContainer!"
 ssh -f -l discos MASTERHOST "/bin/bash --login -c 'acsStartContainer -cpp XContainer > /dev/null 2>&1 &'"

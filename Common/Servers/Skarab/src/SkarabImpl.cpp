@@ -50,6 +50,7 @@ SkarabImpl::SkarabImpl(const ACE_CString &CompName,maci::ContainerServices *cont
 {
     AUTO_TRACE("SkarabImpl::SkarabImpl");
     m_initialized=false;
+    m_pointingRecorder=false;
     m_senderThread=NULL;
     m_controlThread=NULL;
 }
@@ -213,6 +214,9 @@ void SkarabImpl::deleteAll()
     IRA::CError err;
     if (m_initialized) {
         if (m_senderThread!=NULL) {
+            if (m_pointingRecorder) {
+                m_senderThread->stopPointing();
+            }
             m_senderThread->suspend();
         }
         if (m_controlThread!=NULL) {
@@ -258,16 +262,67 @@ void SkarabImpl::aboutToAbort()
     deleteAll();
 }
 
+void SkarabImpl::connect(bulkdata::BulkDataReceiver_ptr receiver)
+{
+    const bool pointing = !CORBA::is_nil(receiver) && receiver->_is_a("IDL:alma/Management/CalibrationTool:1.0");
+    BulkDataSenderDefaultImpl::connect(receiver);
+    m_pointingRecorder = pointing;
+}
+
+void SkarabImpl::disconnect()
+{
+    if (m_pointingRecorder) {
+        m_senderThread->stopPointing();
+        m_senderThread->suspend();
+    }
+    BulkDataSenderDefaultImpl::disconnect();
+    m_pointingRecorder = false;
+}
+
 void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::BackendsErrorsEx,
         ComponentErrors::ComponentErrorsEx)
 {
     AUTO_TRACE("SkarabImpl::sendHeader()");
-    Backends::TMainHeader header;
-    Backends::TSectionHeader chHeader[MAX_SECTION_NUMBER];
+    Backends::TMainHeader header = {};
+    Backends::TSectionHeader chHeader[MAX_SECTION_NUMBER] = {};
     //DWORD tpi[MAX_SECTION_NUMBER];
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     line->fillMainHeader(header);
+    if (m_pointingRecorder && (header.sections <= 0 || header.sections > MAX_SECTION_NUMBER)) {
+        _EXCPT(BackendsErrors::TXErrorExImpl, impl, "SkarabImpl::sendHeader()");
+        impl.setDetails("Configure at least one valid SKARAB section before pointing");
+        throw impl.getBackendsErrorsEx();
+    }
     line->fillChannelHeader(chHeader,MAX_SECTION_NUMBER);
+    if (m_pointingRecorder) {
+        // The frontend supplies a midpoint timestamp and per-input powers without spectra.
+        header.integration = 0;
+        header.noData = false;
+        for (long section = 0; section < header.sections; ++section) {
+            chHeader[section].bins = 0;
+            // The Scheduler selects a section and uses its first input for the beam model.
+            chHeader[section].inputs = 1;
+        }
+        line.Release();
+        try {
+            m_senderThread->preparePointing(header, chHeader);
+            CSecAreaResourceWrapper<CCommandLine> pointingLine=m_commandLine->Get();
+            pointingLine->startDataAcquisition();
+        }
+        catch (ACSErr::ACSbaseExImpl& ex) {
+            m_senderThread->stopPointing();
+            _ADD_BACKTRACE(BackendsErrors::TXErrorExImpl, impl, ex, "SkarabImpl::sendHeader()");
+            impl.setDetails("Cannot prepare the SKARAB pointing transfer");
+            throw impl.getBackendsErrorsEx();
+        }
+        catch (const std::exception& ex) {
+            m_senderThread->stopPointing();
+            _EXCPT(BackendsErrors::TXErrorExImpl, impl, "SkarabImpl::sendHeader()");
+            impl.setDetails(ex.what());
+            throw impl.getBackendsErrorsEx();
+        }
+        return;
+    }
     /*try {
         line->setTime();
     }
@@ -372,6 +427,13 @@ void SkarabImpl::terminate() throw (CORBA::SystemException, BackendsErrors::Back
         ComponentErrors::ComponentErrorsEx)
 {
     AUTO_TRACE("SkarabImpl::terminate()");
+    if (m_pointingRecorder) {
+        m_senderThread->stopPointing();
+        m_senderThread->suspend();
+        CSecAreaResourceWrapper<CCommandLine> pointingLine=m_commandLine->Get();
+        pointingLine->finishPointing();
+        return;
+    }
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
         line->stopDataAcquisition();
@@ -420,6 +482,23 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
 
     AUTO_TRACE("SkarabImpl::sendData()");
 
+    if (m_pointingRecorder) {
+        try {
+            m_senderThread->setSleepTime(1000000); // 100 ms in ACS ticks
+            m_senderThread->startPointing(startTime);
+            m_senderThread->resume();
+        }
+        catch (ACSErr::ACSbaseExImpl& ex) {
+            m_senderThread->stopPointing();
+            _ADD_BACKTRACE(BackendsErrors::TXErrorExImpl, impl, ex, "SkarabImpl::sendData()");
+            impl.setDetails("Cannot start polling SKARAB pointing samples");
+            throw impl.getBackendsErrorsEx();
+        }
+        CSecAreaResourceWrapper<CCommandLine> pointingLine=m_commandLine->Get();
+        pointingLine->setPointingSampling(true);
+        return;
+    }
+
     TIMEVALUE now;
     ACS::Time expectedStartTime;
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
@@ -452,9 +531,19 @@ void SkarabImpl::sendStop() throw (CORBA::SystemException, BackendsErrors::Backe
 
     AUTO_TRACE("SkarabImpl::sendStop()");
 
+    if (m_pointingRecorder) {
+        m_senderThread->stopPointing();
+        m_senderThread->suspend();
+    }
+
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
-        line->suspendDataAcquisition();
+        if (m_pointingRecorder) {
+            line->setPointingSampling(false);
+        }
+        else {
+            line->suspendDataAcquisition();
+        }
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         ex.log(LM_DEBUG);
@@ -486,6 +575,9 @@ void SkarabImpl::sendStop() throw (CORBA::SystemException, BackendsErrors::Backe
         throw impl.getComponentErrorsEx();
     }
 
+    if (m_pointingRecorder) {
+        return;
+    }
     try {
         line->sendTargetFileName();
     }

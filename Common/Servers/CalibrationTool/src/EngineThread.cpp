@@ -172,6 +172,17 @@ bool CEngineThread::processData ()
 
     // get tsys from devices
     if (!m_data->getDump (time, calOn, bufferCopy, buffer, tracking, buffSize)) return false;
+	if (m_data->isPointingTpiStream()) {
+		const long inputs = m_data->getInputsNumber();
+		const long device = m_data->getDevice();
+		if (device < 0 || device >= inputs || buffSize != static_cast<long>(inputs * sizeof(double)) ||
+		    m_dataSeqCounter >= DATATSYSSEQLENGTH || m_dataSeqCounter >= DATACOORDINATESSEQLENGTH) {
+			delete[] bufferCopy;
+			m_data->setStatus(Management::MNG_WARNING);
+			m_data->detectError();
+			return true;
+		}
+	}
 	 //The timestamp must be referred to the mid time of the sample. Since time is the beginning 
 	 //(see idl documentation of generic backed), I need to add half integration time.
 	 time+=(ACS::Time)(m_data->getIntegrationTime()*10000*0.5);    
@@ -583,8 +594,18 @@ void CEngineThread::runLoop ()
 	  else if (m_data->isStop ()) {
 		//save all the data in the buffer and then finalize the file
 		  while (processData());
-		  gaussFit(now.value().value);
-		  setAxisOffsets();
+		  if (m_data->isPointingTpiStream() && m_dataSeqCounter <= PARAMETERNUMBER) {
+			  m_data->setStatus(Management::MNG_WARNING);
+			  m_data->closePointingScan();
+			  m_data->closeFocusScan();
+			  m_lonResult = m_latResult = m_focusResult = 0;
+			  m_dataSeqCounter = 0;
+			  ACS_LOG(LM_FULL_INFO, "CEngineThread::runLoop()", (LM_WARNING, "INSUFFICIENT_CALIBRATION_SAMPLES"));
+		  }
+		  else {
+			  gaussFit(now.value().value);
+			  setAxisOffsets();
+		  }
 		  if (m_data->isPointingScan()) {
 			  if (m_data->isPointingScanDone()) {
 				  m_data->closePointingScan();

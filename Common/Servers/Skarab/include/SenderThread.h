@@ -13,6 +13,10 @@
 
 #include <acsThread.h>
 #include <IRA>
+#include <ace/SOCK_Stream.h>
+#include <atomic>
+#include <mutex>
+#include <vector>
 
 /**
  * This class implements a working thread. This thread is in charge of reading the data from the backend, doing a pre processing and then
@@ -80,6 +84,10 @@ public:
       * @param time current start time.
       */
      void saveStartTime(const ACS::Time& time);
+
+     void preparePointing(const Backends::TMainHeader& header, const Backends::TSectionHeader* sections);
+     void startPointing(ACS::Time startTime);
+     void stopPointing();
      
      /**
       * This method is used to inform the thread about the values of each input when the attenuator are all inserted.
@@ -146,6 +154,16 @@ private:
 	bool m_sending;
 	/* It stores the conversion factor  from counts to Kelvin for each of the inputs */ 
 	ACS::doubleSeq m_KCountsRatio;
+
+	std::mutex m_pointingMutex;
+	ACE_SOCK_Stream m_pointingSocket;
+	long m_pointingFeed;
+	std::vector<long> m_pointingIFs;
+	std::atomic<bool> m_pointingActive;
+	ACS::Time m_pointingStartTime;
+	ACS::Time m_lastPointingTime;
+	void pollPointing();
+	ACS::Time readPointingSample(double (&power)[2]);
 	/**
 	 * This method is called by the thread in order to process and ship the data
 	 */

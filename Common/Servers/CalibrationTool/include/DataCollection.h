@@ -15,6 +15,7 @@
 #include <SchedulerC.h>
 #include <BackendsDefinitionsC.h>
 #include <ManagmentDefinitionsC.h>
+#include <atomic>
 #include <vector>
 #include <list>
 #include <Definitions.h>
@@ -217,6 +218,7 @@ public:
 	 * Get the sum of the inputs of all the sections
 	 */
 	long getInputsNumber();
+	bool isPointingTpiStream() const { return m_pointingTpiStream.load(); }
 	
 	/**
 	 * Saves the main headers coming from the backend
@@ -609,6 +611,7 @@ private:
 	 * flags the error detection during a scan
 	 */
 	bool m_errorDetected;
+	std::atomic<bool> m_pointingTpiStream;
 	/**
 	 * used to avoid the mixing of pointing and focus scans
 	 */

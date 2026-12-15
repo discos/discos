@@ -266,7 +266,7 @@ void CalibrationToolImpl::stopScan() throw (CORBA::SystemException,ComponentErro
 CORBA::Boolean CalibrationToolImpl::isRecording() throw (CORBA::SystemException,ComponentErrors::ComponentErrorsEx,ManagementErrors::ManagementErrorsEx)
 {
 	//CSecAreaResourceWrapper<CalibrationTool_private::CDataCollection> data=m_dataWrapper->Get();
-	return (CORBA::Boolean)m_data->isRunning();
+	return (CORBA::Boolean)(m_data->isRunning() || (m_data->isPointingTpiStream() && m_data->isStart()));
 }
 
 
