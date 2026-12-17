@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <locale>
 
 _IRA_LOGFILTER_IMPORT;
 
@@ -42,6 +43,7 @@ template <typename T>
 bool parseSampleField(const std::string& field, T& value)
 {
 	std::istringstream input(field);
+	input.imbue(std::locale::classic());
 	return (input >> value) && (input >> std::ws).eof();
 }
 }
@@ -233,16 +235,7 @@ void CSenderThread::preparePointing(const Backends::TMainHeader& header, const B
 	memcpy(pointingHeader.data(), &header, sizeof(header));
 	memcpy(pointingHeader.data() + sizeof(header), sections, header.sections * sizeof(*sections));
 
-	// Probe the command before reporting a prepared transfer to the Scheduler.
-	double power[2];
-	try {
-		readPointingSample(power);
-		m_sender->getSender()->startSend(FLOW_NUMBER, pointingHeader.data(), pointingHeader.size());
-	}
-	catch (...) {
-		m_pointingSocket.close();
-		throw;
-	}
+	m_sender->getSender()->startSend(FLOW_NUMBER, pointingHeader.data(), pointingHeader.size());
 }
 
 void CSenderThread::startPointing(ACS::Time startTime)
@@ -276,22 +269,40 @@ ACS::Time CSenderThread::readPointingSample(double (&power)[2])
 
 	DiscosBackend::Message request = DiscosBackend::Command::getCalibrationData(m_pointingFeed);
 	const std::string line = request.toString(true);
+	const ACS::Time requestedAt = IRA::CIRATools::getACSTime();
 	if (m_pointingSocket.send_n(line.data(), line.size(), &pointingTimeout) != static_cast<ssize_t>(line.size())) {
 		throw std::runtime_error("Cannot request a SKARAB pointing sample");
 	}
 	DiscosBackend::Message reply = readPointingReply(m_pointingSocket);
+	const ACS::Time receivedAt = IRA::CIRATools::getACSTime();
 	const std::vector<std::string> fields = reply.get_arguments();
 	if (!reply.is_valid_reply_for(request) || !reply.is_success_reply()) {
 		throw std::runtime_error(fields.empty() ? "SKARAB rejected get-calibration-data" : fields[0]);
 	}
 
+	if (fields.size() != 2 && fields.size() != 3) {
+		throw std::runtime_error("SKARAB get-calibration-data: expected IF0,IF1 with an optional leading timestamp, received " +
+		                         std::to_string(fields.size()) + " fields");
+	}
+
+	const bool hasTimestamp = fields.size() == 3;
+	const size_t firstPower = hasTimestamp ? 1 : 0;
+	for (size_t input = 0; input < 2; ++input) {
+		const std::string& field = fields[firstPower + input];
+		if (!parseSampleField(field, power[input]) || !std::isfinite(power[input]) || power[input] < 0) {
+			throw std::runtime_error("SKARAB get-calibration-data: invalid IF" +
+			                         std::to_string(input) + " power: " + field);
+		}
+	}
+	if (!hasTimestamp) {
+		return (requestedAt + receivedAt) / 2;
+	}
+
 	ACS::Time unixTicks = 0;
-	if (fields.size() != 3 || fields[0].empty() || fields[0][0] == '-' ||
+	if (fields[0].empty() || fields[0].find_first_not_of("0123456789") != std::string::npos ||
 		!parseSampleField(fields[0], unixTicks) || unixTicks == 0 ||
-		unixTicks > std::numeric_limits<ACS::Time>::max() - ACSTIME2UNIXEPOCHOFFSET ||
-		!parseSampleField(fields[1], power[0]) || !parseSampleField(fields[2], power[1]) ||
-		!std::isfinite(power[0]) || !std::isfinite(power[1]) || power[0] < 0 || power[1] < 0) {
-		throw std::runtime_error("Invalid timestamp or power in the SKARAB pointing sample");
+		unixTicks > std::numeric_limits<ACS::Time>::max() - ACSTIME2UNIXEPOCHOFFSET) {
+		throw std::runtime_error("SKARAB get-calibration-data: invalid Unix timestamp (100 ns ticks): " + fields[0]);
 	}
 	return unixTicks + ACSTIME2UNIXEPOCHOFFSET;
 }
@@ -305,10 +316,17 @@ void CSenderThread::pollPointing()
 	try {
 		double power[2];
 		const ACS::Time time = readPointingSample(power);
-		if (!m_pointingActive || time < m_pointingStartTime || time <= m_lastPointingTime) {
+		const ACS::Time now = IRA::CIRATools::getACSTime();
+		if (!m_pointingActive || time <= m_lastPointingTime) {
 			return;
 		}
-		if (time > IRA::CIRATools::getACSTime() + pointingTimeoutUs.count() * 10) {
+		if (time < m_pointingStartTime) {
+			if (m_pointingStartTime - time > static_cast<ACS::Time>(pointingTimeoutUs.count() * 10)) {
+				throw std::runtime_error("SKARAB calibration timestamp predates the subscan");
+			}
+			return;
+		}
+		if (time > now + pointingTimeoutUs.count() * 10) {
 			throw std::runtime_error("SKARAB pointing timestamp is ahead of the DISCOS clock");
 		}
 		Backends::TDumpHeader header = {};

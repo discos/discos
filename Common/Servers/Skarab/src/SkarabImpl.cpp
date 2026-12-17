@@ -295,9 +295,9 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
     }
     line->fillChannelHeader(chHeader,MAX_SECTION_NUMBER);
     if (m_pointingRecorder) {
-        // The frontend supplies a midpoint timestamp and per-input powers without spectra.
+        // Keep noData for the external backend. The dump carries only auxiliary powers.
         header.integration = 0;
-        header.noData = false;
+        header.sampleSize = sizeof(double);
         for (long section = 0; section < header.sections; ++section) {
             chHeader[section].bins = 0;
             // The Scheduler selects a section and uses its first input for the beam model.
