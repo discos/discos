@@ -23,6 +23,7 @@
 #include <sstream>
 #include <DiscosBackendProtocol>
 #include "Common.h"
+#include "CommandChannel.h"
 //#include "Protocol.h"
 #include "Configuration.h"
 
@@ -35,21 +36,15 @@ using namespace DiscosBackend;
 using namespace std;
 
 /**
- * This class is inherited from the IRA::CSocket class. It takes charge of setting the configuration to the backend.
- *  if the remote side disconnects or a problem affects the communication line, this class try to reconnect to the backend
+ * Controls the SKARAB backend using one serialized command channel.
  * @author <a href=mailto:carlo.migoni@inaf.it>Carlo Migoni</a>,
  * Osservatorio Astronomico di Cagliari, Italia
  * <br> 
 */
-class CCommandLine: public CSocket
+class CCommandLine
 {
 friend class CSenderThread;
 public:
-	enum TLineStatus {
-		NOTCNTD,   	        /*!< Socket is not connected, no operation available  */
-		CNTDING,              /*!< Connection is in progress, no operation available */
-		CNTD  		           /*!< Socket is connected and ready, line is ready */
-	};
 	/**
 	 * Constructor.
 	*/
@@ -60,9 +55,7 @@ public:
 	virtual ~CCommandLine();
 	
 	/**
-     * This member function is used to enstablish and configure the communication channel. 
-     * The first connection is performed in blocking mode(if it fails the component fails to load), the the socket is
-     * trasformed in non-blocking mode.
+     * Open the control connection and validate the version greeting.
 	 * This must be the first call before using any other function of this class.
 	 * @param config pointer to the component configuration data structure
 	 * @throw ComponentErrors::SocketError
@@ -72,9 +65,7 @@ public:
 	 * @throw BackendsErrors::ConnectionExImpl
 	 * @throw BackendsErrors::NakExImpl
 	*/
-	void Init(CConfiguration *config) throw (ComponentErrors::SocketErrorExImpl,
-			ComponentErrors::ValidationErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::CDBAccessExImpl);
+	void Init(CConfiguration *config);
 	
 	/**
 	 * Call this function to get the number of inputs
@@ -146,7 +137,7 @@ public:
 	/**
 	 * Call this function to know if the baceknd is busy or not. This function is remapped on the BUSY field of the backed status
 	 */
-	bool getIsBusy() const { return (m_backendStatus & (1 << BUSY)); }
+	bool getIsBusy() const { return m_receiverActive || (m_backendStatus & (1 << BUSY)); }
 	void setPointingSampling(bool sampling);
 	void finishPointing();
 
@@ -186,8 +177,7 @@ public:
 	 * @throw BackendsErrors::MalformedAnswerExImpl
 	 * @throw BackendsErrors::ConnectionExImp
 	 */
-	void getTime(ACS::Time& tt) throw (ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,
-			BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ConnectionExImpl);
+	void getTime(ACS::Time& tt);
 	
 	/**
 	 * Call this function in order to set the time of the backend FPGA. The time will be set according to the local computer
@@ -213,8 +203,7 @@ public:
 	 * @throw BackendsErrors::ConnectionExImp
 	 * @throw BackendsErrors::MalformedAnswerExImpl
 	*/
-	void checkTime() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::MalformedAnswerExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl);
+	void checkTime();
 	
 	/**
 	 * This method starts the calibration diode switching.
@@ -224,14 +213,14 @@ public:
 	 *               when the calibration diode is turned off and then one with the calibration diode turned on. A zero disable the switching
 	 *               (default), whilst a negative will not change the current configuration   
 	 */
-	void activateCalSwitching(const long& interleave) throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::NotAllowedExImpl);
+	void activateCalSwitching(const long& interleave);
 	
 	/**
 	 * This function must be called in order to change the integration time
 	 * @throw  (BackendsErrors::BackendBusyExImpl
 	 * @param integration new integration time in milliseconds. A negative value has no effect.
 	 */
-	void setIntegration(const long& integration) throw (BackendsErrors::BackendBusyExImpl, ComponentErrors::ValueOutofRangeExImpl);
+	void setIntegration(const long& integration);
 
 	/**
 	 * This methos will changes the current value of the <i>m_enabled</i> array.
@@ -239,7 +228,7 @@ public:
 	 * @param en new values sequence for the <i>m_enabled</i> elements. A value grater than zero correspond to a true,
 	 *                a zero match to a false, while a negative will keep the things unchanged.
 	 */ 
-	void setEnabled(const ACS::longSeq& en) throw (BackendsErrors::BackendBusyExImpl,  BackendsErrors::ConfigurationErrorExImpl, ComponentErrors::ValueOutofRangeExImpl);
+	void setEnabled(const ACS::longSeq& en);
 	
 	/**
 	 * This function can be called in order to load an initial setup for the backend. Some parameter are fixed and cannot be changed during normal
@@ -253,14 +242,13 @@ public:
 	 * @throw BackendsErrors::NakExImpl
 	 * @param conf identifier of the configuration to be loaded
 	 */ 
-	void setup(const char *conf) throw (BackendsErrors::BackendBusyExImpl,BackendsErrors::ConfigurationErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl, ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,ComponentErrors::CDBAccessExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ReplyNotValidExImpl,BackendsErrors::BackendFailExImpl);
+	void setup(const char *conf);
 	
 	void setTargetFileName(const char *conf);
 	
-    void sendTargetFileName() throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl, ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl);
+    void sendTargetFileName();
 
-    void endSchedule() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl);
+    void endSchedule();
 
 	/**
 	 * This function can be used to set up an input of the backend. The input is identified by its numeric value. If a configuration
@@ -283,10 +271,7 @@ public:
 	 * @param sr new sample rate, the maximum allowed value is 0.001 MHz. 
 	 * @param bins number of bins of the input, it can only be 1, so it is ignored. It is expected a negative, otherwise a warning message is logged.
 	 */
-	void setConfiguration(const long& inputId,const double& freq,const double& bw,const long& feed,const long& pol, const double& sr,const long& bins) throw (
-			ComponentErrors::ValidationErrorExImpl,BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::ValueOutofRangeExImpl,
-			BackendsErrors::BackendBusyExImpl);
+	void setConfiguration(const long& inputId,const double& freq,const double& bw,const long& feed,const long& pol, const double& sr,const long& bins);
 	
 	/**
 	 * This function will start an acquisition job. The job will be created suspended and requires an explicit
@@ -310,8 +295,7 @@ public:
 	 * @throw BackendsErrors::NakExImpl
 	 * @throw ComponentErrors::NotAllowedExImpl
 	 */	
-	void stopDataAcquisition() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl);
+	void stopDataAcquisition();
 	
 	/**
 	 * This function will stop the current acquisition job without caring about the component or the backend status
@@ -338,8 +322,7 @@ public:
 	 * @param startT epoch at which the acquisition is supposed to start
 	 * @return the epoch of the real expected start time.
 	 */
-	ACS::Time resumeDataAcquisition(const ACS::Time& startT) throw (BackendsErrors::ConnectionExImpl,ComponentErrors::NotAllowedExImpl,
-		BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::BackendFailExImpl);
+	ACS::Time resumeDataAcquisition(const ACS::Time& startT);
 	
 	/**
 	 * This function will suspend the data acquisition job.
@@ -350,8 +333,7 @@ public:
 	 * @throw BackendsErrors::NakExImpl
 	 * @throw ComponentErrors::NotAllowedExImpl
 	 */
-	void suspendDataAcquisition() throw (BackendsErrors::ConnectionExImpl,ComponentErrors::NotAllowedExImpl,
-			BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::BackendFailExImpl);
+	void suspendDataAcquisition();
 	
 	/**
 	 * Called to get a single measure of the total power for each in channel. The measure is done by the slow mode of the backend
@@ -367,8 +349,7 @@ public:
 	 * @param  zero if true the returned measure refers to a backend configuration in which the signal is coming from the 50 Ohm input. In that
 	 *                 case the answer is delayed by an ammount of time that allows the signal to settled down.
 	 */ 
-	void getSample(ACS::doubleSeq& tpi,bool zero) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-	ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl);
+	void getSample(ACS::doubleSeq& tpi,bool zero);
 	
 	/**
 	 * This a wrapper function of the <i>getSample()</i> method. In this case the sample correspond th the total power measurment in each channel.
@@ -382,12 +363,10 @@ public:
 	 * @param tpi this is a sequence (allocated by the caller) of at least N positions, where N is the number of channels. Each element
 	 *               of the vector cointains the total power of the corresponding channel. 
 	 */ 
-	void getTpi(ACS::doubleSeq& tpi) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl);
+	void getTpi(ACS::doubleSeq& tpi);
 
 	
-	void getRms(ACS::doubleSeq& rms) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl);
+	void getRms(ACS::doubleSeq& rms);
 
 	void getKelvinCountsRatio(ACS::doubleSeq& kcr) const;
 
@@ -403,8 +382,7 @@ public:
 	 * @param tpi this is a sequence (allocated by the caller) of at least N positions, where N is the number of channels. Each element
 	 *               of the vector cointains the total power of the corresponding channel. 
 	 */ 	
-	void getZero(ACS::doubleSeq& tpi) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl);
+	void getZero(ACS::doubleSeq& tpi);
 
 	
 	/**
@@ -436,8 +414,7 @@ public:
 	 * @param identifier of the input.
 	 * @param attenuation new input level. It must lay between 0 and 15. A negative will keep the previous value;
 	 */
-	void setAttenuation(const long&inputId, const double& attenuation)  throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::ValidationErrorExImpl,ComponentErrors::ValueOutofRangeExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl);
+	void setAttenuation(const long&inputId, const double& attenuation);
 	
     /**
 	 * Called to configure a range where compute a Tsys.
@@ -455,16 +432,15 @@ public:
 	void setTsysRange(const double& freq, const double& bw)  throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::ValidationErrorExImpl,ComponentErrors::ValueOutofRangeExImpl,BackendsErrors::NakExImpl,
 			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl);
 
-    void backendPark() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-		ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl);
+    void backendPark();
 
-    void freezeCalibration() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-		ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl);
+    void freezeCalibration();
 
 	/**
 	 * Called by the component to fill the <i>Backends::TMainHeader</i> with the proper informations.
 	 * @param bkd the stucture that contains the required information.
 	 */
+    void requireInitialized();
 	void fillMainHeader(Backends::TMainHeader& bkd);
 	
 	/**
@@ -505,18 +481,6 @@ public:
 
     IRA::CString m_targetFileName;
 
-protected:
-	/**
-	 * Automatically called by the framework as a result of a connection request. See super-class for more details.
-	 * @param  ErrorCode connection operation result, zero means operation is succesful.
-	*/
-	void onConnect(int ErrorCode);
-	/**
-	 * Automatically called by the framework if the connection doesn't happens before the allotted time expires. See super-class for more details.
-	 * @param  EventMask event that timeouted.
-	*/
-	void onTimeout(WORD EventMask);
-
 private:
 
     ContainerServices* m_services;
@@ -525,7 +489,7 @@ private:
     /** This is the reference to the receiver boss component */
     Receivers::ReceiversBoss_var m_receiversBoss;
     Management::Scheduler_var m_Scheduler;
-    char superVisorName[20];
+
 
 	/**
 	 * List the fields of the backend status 
@@ -538,13 +502,12 @@ private:
 		CMDLINERROR=4,      /*!< error in the command line */ 
 		DATALINERROR=5     /*!< error in the data line */
 	};
-	/** Connection status */
-	TLineStatus m_status;
-	/**This flag indicates if the socket has timedout */
-	bool m_bTimedout;
-	bool m_reiniting;
-	/** It contains error information */	
-	CError m_Error;
+    SkarabControl::Channel m_channel;
+    std::string m_activeSetup;
+    bool m_receiverActive = false;
+    bool m_stopConfirmed = false;
+    bool m_verifySetup = false;
+    bool m_reiniting = false;
 	/** Component configuration data */
 	CConfiguration *m_configuration;
 	/** This is the epoch of the last update from the backend */
@@ -631,7 +594,7 @@ private:
 	/**
 	 * millisecond of integration
 	 */
-	long m_integration;
+	long m_integration = 0;
 	/**
 	 * reports for the number of inputs, for this implementation it happens that number of inputs is equal to the number of sections.
 	 */
@@ -725,67 +688,15 @@ private:
 	 * @param config name of the configuration to be loaded
 	 * @return false if the configuration name is not coded or known
 	 */ 
-	bool initializeConfiguration(const IRA::CString & config) throw (ComponentErrors::CDBAccessExImpl);
+	void initializeConfiguration(const CConfiguration::TBackendSetup& setup);
 	
-	/**
-	 * Check if the connection is still up and ready. If a previuos call timed out it will check the status of the connection.
-	 * Insted if the connection is off it will try a reconnect. In both case the return value is false.
-	 * @return true if the connection is ok
-	 */ 
-	bool checkConnection();
-	
-	/** 
-	 * Sets the antenna status.
-	 * @param sta the new antenna status.
-	*/
-	void setStatus(TLineStatus sta);
+    void openChannel();
+    void stopSubscan();
+    void invalidateConfiguration();
+    void checkIdle();
+    [[noreturn]] void reportCommandError(const char* routine, const std::string& command, const SkarabControl::Error& error);
+    SkarabControl::Reply sendBackendCommand(Message request);
 
-	/**
-	 * @return the current line status
-	*/
-	inline const TLineStatus& getStatus() const { return m_status; }
-
-	/**
-    * This member function is called to send a command to the backend
-	 * @param Msg ponter to the byte buffer that contains the message
-	 * @param Len length of the buffer
-	 * @return SUCCESS if the buffer was sent correctly, WOULDBLOCK if the send would block, FAIL and the <i>m_Error</i> member is set accordingly.
-	*/
-	OperationResult sendBuffer(char *Msg,WORD Len);
-	
-	/**
-    * This member function is called to receive a buffer. if it realizes that the remote side disconnected it sets the member <i>m_Status</i> 
-	 * to NOTCNTD.
-	 * @param Msg ponter to the byte buffer that will contain the answer
-	 * @param Len length of the buffer, that means the exact number of bytes that can be read
-	 * @return the number of bytes read, 0 if the connection fell down, FAIL in case of error and the <i>m_Error</i> member is set accordingly, 
-	 *         WOULDBLOCK if the timeout expires
-	*/
-	int receiveBuffer(char *Msg,WORD Len);
-	
-	/**
-	 * This private member function is used to send a command to the connected device. It waits for the answer.
-	 * @param Buff pointer to the buffer that contains the message to send to the device, on exit it will cointains the aswer.
-	 * @param inLen lenght of the input buffer.
-	 * @param outBuff pointer to the buffer that contains the message from the other side as answer to the sent message.
-	 * @return a positive number if the command was correctly received by the other side, else -1 in case of error, -2 if the timeout expires
-	*/
-	int sendCommand(char *inBuff,const WORD& inLen,char *outBuff);
-
-    /**
-     * Sends a message to the backend and return the message reply.
-     * @throws BackendProtocolError
-    */
-    Message sendBackendCommand(Message request);
-	
-	/**
-	 * This function is used to keep update the properties. At every request it checks if the last update is enough recent (update time not expired), 
-	 * if not it takes charge of collecting new data. 
-	 * @return a number greater than zero if the operation is succesfully, else FAIL in case of error, WOULDBLOCK if the timeout expires, 
-	 *              0 if the remoteside disconnected or -100 is the answer of the backend is malformed
-	*/
-	//int getConfiguration(char* configuration);
-	
 	/**
 	 * This function will set the status bit corresponding to the given field 
 	 */
@@ -814,14 +725,12 @@ private:
     bool m_SKARAB_16;
     bool m_SKARAB_17;*/
 
-    bool m_stationSRT;
-    bool m_stationMED;
 
     bool m_SkarabInitialized;
 
     bool m_stokes;
 
-    bool m_kkg77;
+    long m_configuredInputs = 0;
 
     IRA::CString m_recstr;
     ACS::ROstring_var m_receiverRef;

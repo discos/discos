@@ -61,7 +61,7 @@ INCLUDES        =
 LIBRARIES       = SkarabImpl
 LIBRARIES_L     =
 
-SkarabImpl_OBJECTS = SkarabImpl Configuration CommandLine SenderThread ControlThread Protocol
+SkarabImpl_OBJECTS = SkarabImpl Configuration CommandLine CommandChannel SenderThread ControlThread Protocol
 SkarabImpl_LIBS = IRALibrary GenericBackendStubs SkarabStubs TotalPowerStubs ManagmentDefinitionsStubs ReceiversDefinitionsStubs BackendsDefinitionsStubs bulkDataStubs bulkDataSenderStubs GenericIFDistributorStubs\
   bulkDataReceiverStubs ACSBulkDataError ComponentErrors BackendsErrors ParserErrors ManagementErrors \
   DiscosBackendProtocolLib DiscosVersion \

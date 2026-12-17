@@ -2,167 +2,39 @@
 
 #include <LogFilter.h>
 #include "CommandLine.h"
-/****************************************************************************************************************************/
-#include <CustomLoggerUtils.h>
-/****************************************************************************************************************************/
-#define _CHECK_ERRORS(ROUTINE) \
-    else if (res==FAIL) { \
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error); \
-        dummy.setCode(m_Error.getErrorCode()); \
-        dummy.setDescription((const char*)m_Error.getDescription()); \
-        m_Error.Reset(); \
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,ROUTINE); \
-    } \
-    else if (res==WOULDBLOCK) { \
-        _THROW_EXCPT(ComponentErrors::TimeoutExImpl,ROUTINE); \
-    } \
-    else if (res==DECODE_ERROR) { \
-        _THROW_EXCPT(BackendsErrors::MalformedAnswerExImpl,ROUTINE); \
-    } \
-    else { \
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,ROUTINE); \
-    }
-
-#define DECODE_ERROR -100
+#include <Definitions.h>
+#include <limits>
+#include <cstdlib>
 
 _IRA_LOGFILTER_IMPORT;
 
-CCommandLine::CCommandLine(ContainerServices *service): CSocket(),
-    m_services(service)
+CCommandLine::CCommandLine(ContainerServices *service) : m_services(service)
 {
-    AUTO_TRACE("CCommandLine::CCommandLine()");
-    m_bTimedout=false;
-    m_reiniting=false;
-    ACS::Time init=0;
-    m_lastUpdate.value(init);
-    m_Error.Reset();
-    m_configuration=NULL;
-    m_backendStatus=0;
-    setStatus(NOTCNTD);
-    m_setTpiIntegration=true;
-    m_stationSRT=false;
-    m_stationMED=false;
-    m_sectionsNumber=0;
-    m_inputsNumber=0;
-    m_stokes=false;
-    m_TsysRange_freq=0.0;
-    m_TsysRange_bw=0.0;
-
-    /*m_SKARAB_1=false;
-    m_SKARAB_2=false;
-    m_SKARAB_3=false;
-    m_SKARAB_4=false;
-    m_SKARAB_5=false;
-    m_SKARAB_6=false;
-    m_SKARAB_7=false;
-    m_SKARAB_8=false;
-    m_SKARAB_9=false;
-    m_SKARAB_10=false;
-    m_SKARAB_11=false;
-    m_SKARAB_12=false;
-    m_SKARAB_13=false;
-    m_SKARAB_14=false;
-    m_SKARAB_15=false;
-    m_SKARAB_16=false;
-    m_SKARAB_17=false;
-    m_SKARAB_18=false;
-    m_SKARAB_19=false;
-    m_SKARAB_20=false;
-    m_SKARAB_21=false;
-    m_SKARAB_22=false;
-    m_SKARAB_23=false;
-    m_SKARAB_24=false;
-    m_SKARAB_25=false;
-    m_SKARAB_26=false;
-    m_SKARAB_27=false;
-    m_SKARAB_28=false;
-    m_SKARAB_29=false;
-    m_SKARAB_30=false;
-    m_SKARAB_31=false;
-    m_SKARAB_32=false;*/
-
-    m_SkarabInitialized=false;
-
-    m_kkg77=false;
+    m_configuration = NULL;
+    m_backendStatus = 0;
+    setStatusField(CMDLINERROR);
+    m_sectionsNumber = m_inputsNumber = m_beams = 0;
+    m_stokes = m_SkarabInitialized = m_calSwitchingEnabled = false;
+    m_TsysRange_freq = m_TsysRange_bw = 0.0;
+    m_freq = m_startFreq = 0.0;
+    m_sampleSize = SAMPLESIZE;
 }
 
-CCommandLine::~CCommandLine()
-{
-    AUTO_TRACE("CCommandLine::~CCommandLine()");
-    m_Error.Reset();
-    // if the backend is transferring data...make a try to inform the backend before closing the connection
-    /*if (getIsBusy()) {
-        WORD len;
-        char sBuff[SENDBUFFERSIZE];
-        len=CProtocol::stopAcquisition(sBuff); // get the buffer
-        sendBuffer(sBuff,len);
-    }*/
-    Close(m_Error);
-}
 
-void CCommandLine::Init(CConfiguration *config) throw (ComponentErrors::SocketErrorExImpl,
-        ComponentErrors::ValidationErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,ComponentErrors::CDBAccessExImpl)
-{
-    int res;
-    //WORD len;
-    //char sBuff[SENDBUFFERSIZE];
-    char rBuff[RECBUFFERSIZE];
+CCommandLine::~CCommandLine() = default;
 
+void CCommandLine::Init(CConfiguration *config)
+{
     AUTO_TRACE("CCommandLine::Init()");
-    m_configuration=config;
-    /*if (!initializeConfiguration(m_configuration->getConfiguration())) { // throw (ComponentErrors::CDBAccessExImpl)
-        IRA::CString msg;
-        _EXCPT(ComponentErrors::ValidationErrorExImpl,impl,"CCommandLine::Init()");
-        msg.Format("the requested configuration %s is not known",(const char *)m_configuration->getConfiguration());
-        impl.setReason((const char *)msg);
-        throw impl;
-    }*/
-    // this will create the socket in blocking mode.....
-    if (Create(m_Error,STREAM)==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::Init()");
-    }
-    // the first time, perform a blocking connection....
-    if (Connect(m_Error,m_configuration->getAddress(),m_configuration->getPort())==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::Init()");
-    }
-    else {
-        setStatus(CNTD);
-    }
-    // set socket send buffer!!!!
-    int Val=SENDBUFFERSIZE;
-    if (setSockOption(m_Error,SO_SNDBUF,&Val,sizeof(int))==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::Init()");
-    }
-    // set socket in non-blocking mode.
-    if (setSockMode(m_Error,NONBLOCKING)==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::Init()");
-    }
-
-    /* After the first connection, the server send the protocol version string */
-    res=receiveBuffer(rBuff,RECBUFFERSIZE);
+    m_configuration = config;
+    openChannel();
 
     m_totalPower = Backends::TotalPower::_nil();
     try {
         m_totalPower = m_services->getComponent<Backends::TotalPower>("BACKENDS/TotalPower");
     }
     catch (maciErrType::CannotGetComponentExImpl& ex) {
-        _ADD_BACKTRACE(ComponentErrors::CouldntGetComponentExImpl,Impl,ex,"CCommadLine::Init()");
+        _ADD_BACKTRACE(ComponentErrors::CouldntGetComponentExImpl,Impl,ex,"CCommandLine::Init()");
         Impl.setComponentName("BACKENDS/TotalPower");
         throw Impl;
     }
@@ -171,31 +43,18 @@ void CCommandLine::Init(CConfiguration *config) throw (ComponentErrors::SocketEr
         m_receiversBoss = m_services->getComponent<Receivers::ReceiversBoss>("RECEIVERS/Boss");
     }
     catch (maciErrType::CannotGetComponentExImpl& ex) {
-        _ADD_BACKTRACE(ComponentErrors::CouldntGetComponentExImpl,Impl,ex,"CCommadLine::Init()");
+        _ADD_BACKTRACE(ComponentErrors::CouldntGetComponentExImpl,Impl,ex,"CCommandLine::Init()");
         Impl.setComponentName("RECEIVERS/Boss");
         throw Impl;
     }
-    /*m_ifDistributor = Receivers::GenericIFDistributor::_nil();
-    try {
-        m_ifDistributor = m_services->getComponent<Receivers::GenericIFDistributor>("RECEIVERS/SRTIFDistributor");
-    }
-    catch (maciErrType::CannotGetComponentExImpl& ex) {
-        _ADD_BACKTRACE(ComponentErrors::CouldntGetComponentExImpl,Impl,ex,"CCommadLine::Init()");
-        Impl.setComponentName("RECEIVERS/SRTIFDistributor");
-        throw Impl;
-    }*/
-
-    char *Station;
-    IRA::CString cStation;
-    Station = getenv ("STATION");
-    cStation = IRA::CString (Station);
-    if((cStation.Compare("SRT")==0)) {
-        m_stationSRT = true;
-        strcpy (superVisorName, GAVINO);
-    }
-    if((cStation.Compare("Medicina")==0)) {
-        m_stationMED = true;
-        strcpy (superVisorName, PALMIRO);
+    const char* station = std::getenv("STATION");
+    const char* superVisorName;
+    if (station && std::string(station) == "SRT") superVisorName = GAVINO;
+    else if (station && std::string(station) == "Medicina") superVisorName = PALMIRO;
+    else {
+        _EXCPT(ComponentErrors::ValidationErrorExImpl, impl, "CCommandLine::Init()");
+        impl.setReason("Missing or unsupported STATION for SKARAB");
+        throw impl;
     }
     m_Scheduler = Management::Scheduler::_nil ();
     try {
@@ -209,25 +68,21 @@ void CCommandLine::Init(CConfiguration *config) throw (ComponentErrors::SocketEr
     }
 }
 
-void CCommandLine::stopDataAcquisition() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl)
+void CCommandLine::stopSubscan()
 {
-    AUTO_TRACE("CCommandLine::stopDataAcquisition()");
-    /*****************************************************************/
-    // since both suspend and stop data acquisition are mapped into Command::stop message to the backend
-    // It happens (@ the end of a scan) that the backend receives two Command::stop messages. Even if this is not
-    // an issue for the backend, this leads to an unwanted behviour of the control software. The thrown exception, infact,
-    // leads to skip the first subscan of the next scan. Temporarly workround if to catch the exception here. A debug messages is sent.
-    /*****************************************************************/
-    try {
-        Message reply = sendBackendCommand(Command::stop());
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::stopDataAcquisition()",(LM_DEBUG,"backend error while issuing a stop ascquisition"));
-    }
+    // Both sendStop and terminate can close the same subscan.
+    if (m_stopConfirmed) return;
+    sendBackendCommand(Command::stop());
+    m_stopConfirmed = true;
+}
+
+void CCommandLine::stopDataAcquisition()
+{
+    stopSubscan();
+    clearStatusField(BUSY);
+    clearStatusField(SUSPEND);
+    clearStatusField(SAMPLING);
     ACS_LOG(LM_FULL_INFO,"CCommandLine::stopDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_STOPPED"));
-    clearStatusField(CCommandLine::BUSY); // unsets the component status to busy
-    clearStatusField(CCommandLine::SUSPEND); // unsets the component status to transfer job suspended......
 }
 
 void CCommandLine::setPointingSampling(bool sampling)
@@ -249,51 +104,27 @@ void CCommandLine::finishPointing()
     clearStatusField(SAMPLING);
 }
 
-void CCommandLine::endSchedule() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl)
+void CCommandLine::endSchedule()
 {
-    AUTO_TRACE("CCommandLine::endSchedule()");
-    /*****************************************************************/
-    // since both suspend and stop data acquisition are mapped into Command::stop message to the backend
-    // It happens (@ the end of a scan) that the backend receives two Command::stop messages. Even if this is not
-    // an issue for the backend, this leads to an unwanted behviour of the control software. The thrown exception, infact,
-    // leads to skip the first subscan of the next scan. Temporarly workround if to catch the exception here. A debug messages is sent.
-    /*****************************************************************/
-    try {
-        Message reply = sendBackendCommand(Command::endSchedule());
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::endSchedule()",(LM_DEBUG,"endSchedule"));
-    }
-    ACS_LOG(LM_FULL_INFO,"CCommandLine::endSchedule()",(LM_NOTICE,"endSchedule"));
-    clearStatusField(CCommandLine::BUSY); // unsets the component status to busy
-    clearStatusField(CCommandLine::SUSPEND); // unsets the component status to transfer job suspended......
+    sendBackendCommand(Command::endSchedule());
+    m_receiverActive = false;
+    finishPointing();
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::endSchedule()",(LM_NOTICE,"SKARAB_SCHEDULE_ENDED"));
 }
 
-void CCommandLine::backendPark() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl)
+void CCommandLine::backendPark()
 {
-    AUTO_TRACE("CCommandLine::backendPark()");
-    try {
-        Message reply = sendBackendCommand(Command::backendPark());
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::backendPark()",(LM_DEBUG,"backendPark"));
-    }
-    ACS_LOG(LM_FULL_INFO,"CCommandLine::backendPark()",(LM_NOTICE,"backendPark"));
+    checkIdle();
+    sendBackendCommand(Command::backendPark());
+    invalidateConfiguration();
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::backendPark()",(LM_NOTICE,"SKARAB_PARKED"));
 }
 
-void CCommandLine::freezeCalibration() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl,BackendsErrors::BackendFailExImpl)
+void CCommandLine::freezeCalibration()
 {
-    AUTO_TRACE("CCommandLine::freezeCalibration()");
-    try {
-        Message reply = sendBackendCommand(Command::freezeCalibration());
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::freezeCalibration()",(LM_DEBUG,"freezeCalibration"));
-    }
-    ACS_LOG(LM_FULL_INFO,"CCommandLine::freezeCalibration()",(LM_NOTICE,"freezeCalibration"));
+    requireInitialized();
+    sendBackendCommand(Command::freezeCalibration());
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::freezeCalibration()",(LM_NOTICE,"SKARAB_CALIBRATION_FROZEN"));
 }
 
 void CCommandLine::stopDataAcquisitionForced() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
@@ -306,18 +137,13 @@ void CCommandLine::startDataAcquisition() throw (BackendsErrors::BackendBusyExIm
         BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl)
 {
     AUTO_TRACE("CCommandLine::startDataAcquisition()");
-    /* if (getIsBusy()) {
-        _EXCPT(BackendsErrors::BackendBusyExImpl,impl,"CCommandLine::startDataAcquisition()");
-        throw impl;
-    }*/
-    //Message reply = sendBackendCommand(Command::start());
-    ACS_LOG(LM_FULL_INFO,"CCommandLine::startDataAcquisition()",(LM_NOTICE,"ACQUISTION_STARTED"));
+    m_stopConfirmed = false;
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::startDataAcquisition()",(LM_NOTICE,"SKARAB_TRANSFER_PREPARED"));
     setStatusField(CCommandLine::BUSY); // sets the component status to busy
     setStatusField(CCommandLine::SUSPEND); // sets the component status to transfer job suspended......
 }
 
-ACS::Time CCommandLine::resumeDataAcquisition(const ACS::Time& startT) throw (BackendsErrors::ConnectionExImpl,ComponentErrors::NotAllowedExImpl,
-        BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::BackendFailExImpl)
+ACS::Time CCommandLine::resumeDataAcquisition(const ACS::Time& startT)
 {
     TIMEVALUE now;
     TIMEVALUE epoch;
@@ -338,7 +164,7 @@ ACS::Time CCommandLine::resumeDataAcquisition(const ACS::Time& startT) throw (Ba
         epoch.value(startT);
         IRA::CIRATools::getTime(now);
         if (startT<=now.value().value) {
-            ACS_LOG(LM_FULL_INFO,"TotalPowerImpl::sendData()",(LM_WARNING,"START_TIME_ALREADY_ELAPSED"));
+            ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_WARNING,"START_TIME_ALREADY_ELAPSED"));
         }
     }
     diff=IRA::CIRATools::timeDifference(epoch,m_acquisitionStartEpoch);
@@ -348,54 +174,35 @@ ACS::Time CCommandLine::resumeDataAcquisition(const ACS::Time& startT) throw (Ba
         waitTime=((double)waitMicro/1000000.0);
         waitSec=(long)waitTime;
         waitMicro%=1000000;
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_WARNING,"BACKEND_LATENCY_NOT_MATCHED,WAITING %3.2lf usec",waitTime));
+        ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_WARNING,"BACKEND_LATENCY_NOT_MATCHED,WAITING %3.2lf sec",waitTime));
         IRA::CIRATools::Wait(waitSec,waitMicro);
         expectedTime=m_acquisitionStartEpoch.value().value+m_configuration->getDataLatency()*10;
     }
     else {
         expectedTime=epoch.value().value;
     }
-    Message request = Command::start();
-    Message reply = sendBackendCommand(request);
-    if(reply.is_success_reply()) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_RESUMED"));
-        clearStatusField(SUSPEND);
-    }
+    requireInitialized();
+    m_stopConfirmed = false; // A lost start reply still requires a stop.
+    sendBackendCommand(Command::start());
+    clearStatusField(SUSPEND);
+    setStatusField(SAMPLING);
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_RESUMED"));
     return expectedTime;
 }
 
-void CCommandLine::suspendDataAcquisition() throw (BackendsErrors::ConnectionExImpl,ComponentErrors::NotAllowedExImpl,
-            BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::BackendFailExImpl)
+void CCommandLine::suspendDataAcquisition()
 {
     AUTO_TRACE("CCommandLine::suspendDataAcquisition()");
-    /*if ((m_backendStatus & (1 << SUSPEND)) || !getIsBusy()) { //not suspended....running
-        _EXCPT(ComponentErrors::NotAllowedExImpl,impl,"CCommandLine::suspendDataAcquisition()");
-        impl.setReason("transfer job cannot be suspended in present configuration");
-        throw impl;
-    }*/
-    Message request = Command::stop();
-    Message reply = sendBackendCommand(request);
-    if(reply.is_success_reply()) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::suspendDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_SUSPENDED"));
-        setStatusField(SUSPEND);
-    }
+    stopSubscan();
+    setStatusField(SUSPEND);
+    clearStatusField(SAMPLING);
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::suspendDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_SUSPENDED"));
 }
 
-void CCommandLine::setAttenuation(const long&inputId, const double& attenuation) throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::ValidationErrorExImpl,ComponentErrors::ValueOutofRangeExImpl,BackendsErrors::NakExImpl,
-        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl)
+void CCommandLine::setAttenuation(const long&inputId, const double& attenuation)
 {
     AUTO_TRACE("CCommandLine::setAttenuation()");
-    double newAtt;
-
-    if ((inputId < 0 ) || (inputId >= MAX_SECTION_NUMBER)) {
-        /*//if (inputId>=m_sectionsNumber) {
-        if (inputId>m_inputsNumber) { // TBC !!!
-            _EXCPT(ComponentErrors::ValidationErrorExImpl,impl,"CCommandLine::setAttenuation()");
-            impl.setReason("the input identifier is out of range");
-            throw impl;
-        }
-    }
-    else {*/
+    if (inputId < 0 || inputId >= MAX_SECTION_NUMBER) {
         _EXCPT(ComponentErrors::ValidationErrorExImpl,impl,"CCommandLine::setAttenuation()");
         impl.setReason("the input identifier is out of range");
         throw impl;
@@ -413,20 +220,25 @@ void CCommandLine::setAttenuation(const long&inputId, const double& attenuation)
             impl.setValueLimit(MAX_ATTENUATION);
             throw impl;
         }
-        m_attenuation[inputId]=attenuation;
         try {
             m_totalPower->setAttenuation(inputId, attenuation);
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::setAttenuation()",(LM_NOTICE,"TOTALPOWER_ATTENUATION INPUT=%ld,ATTENUATION=%lf",inputId,attenuation));
+        } catch (ComponentErrors::ComponentErrorsEx& ex) {
+            _ADD_BACKTRACE(ComponentErrors::OperationErrorExImpl, impl, ex, "CCommandLine::setAttenuation()");
+            impl.setReason("TotalPower rejected the SKARAB attenuation");
+            throw impl;
+        } catch (BackendsErrors::BackendsErrorsEx& ex) {
+            _ADD_BACKTRACE(ComponentErrors::OperationErrorExImpl, impl, ex, "CCommandLine::setAttenuation()");
+            impl.setReason("TotalPower rejected the SKARAB attenuation");
+            throw impl;
+        } catch (CORBA::SystemException& ex) {
+            _EXCPT(ComponentErrors::CORBAProblemExImpl, impl, "CCommandLine::setAttenuation()");
+            impl.setName(ex._name());
+            impl.setMinor(ex.minor());
+            throw impl;
         }
-        catch (...) {
-            _EXCPT(ComponentErrors::UnexpectedExImpl,impl,"CCommandLine::setAttenuation()");
-            impl.log(LM_ERROR);
-        }
+        m_attenuation[inputId] = attenuation;
+        ACS_LOG(LM_FULL_INFO,"CCommandLine::setAttenuation()",(LM_NOTICE,"TOTALPOWER_ATTENUATION INPUT=%ld,ATTENUATION=%lf",inputId,attenuation));
     }
-    else {
-        newAtt=m_attenuation[inputId];
-    }
-
 }
 
 void CCommandLine::setTsysRange(const double& freq, const double& bw) throw            (BackendsErrors::BackendBusyExImpl,ComponentErrors::ValidationErrorExImpl,ComponentErrors::ValueOutofRangeExImpl,BackendsErrors::NakExImpl,
@@ -439,38 +251,14 @@ void CCommandLine::setTsysRange(const double& freq, const double& bw) throw     
 
 }
 
-void CCommandLine::setConfiguration(const long& inputId,const double& freq,const double& bw,const long& feed,const long& pol, const double& sr,const long& bins) throw (
-        ComponentErrors::ValidationErrorExImpl,BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-        ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::ValueOutofRangeExImpl,
-        BackendsErrors::BackendBusyExImpl)
+void CCommandLine::setConfiguration(const long& inputId,const double& freq,const double& bw,const long& feed,const long& pol, const double& sr,const long& bins)
 {
     AUTO_TRACE("CCommandLine::setConfiguration()");
     double newBW,newSR,newFreq;
     long newBins, newFeed, newPol;
-    double filter;
-    double ddcoffset;
-    ACS::doubleSeq_var lo_var;
-    ACS::ROdoubleSeq_var loRef;
-    ACS::doubleSeq lo;
-    ACS::ROlong_var IFNumberRO;
-    long IFNumber;
-    ACSErr::Completion_var completion;
-
-    if (m_SkarabInitialized == true) {
-
-/*    if (getIsBusy()) {
-        _EXCPT(BackendsErrors::BackendBusyExImpl,impl,"CCommandLine::setConfiguration()");
-        throw impl;
-    }*/
-    if (inputId>=0) {  //check the section id is in valid ranges
-        //if (inputId>=m_sectionsNumber) {
-        if (inputId>m_sectionsNumber) {
-            _EXCPT(ComponentErrors::ValidationErrorExImpl,impl,"CCommandLine::setConfiguration()");
-            impl.setReason("the section identifier is out of range");
-            throw impl;
-        }
-    }
-    else {
+    checkIdle();
+    requireInitialized();
+    if (inputId < 0 || inputId >= m_sectionsNumber) {
         _EXCPT(ComponentErrors::ValidationErrorExImpl,impl,"CCommandLine::setConfiguration()");
         impl.setReason("the section identifier is out of range");
         throw impl;
@@ -563,79 +351,28 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
     else
         newBins = m_bins[inputId];
 
-    if (m_stationSRT == true) {
-        try {
-            Message request = Command::setSection(inputId, newFreq, newBW, newFeed, newPol, newSR, newBins);
-            Message reply = sendBackendCommand(request);
-            if (reply.is_success_reply()) {
-                for (int j=0;j<m_sectionsNumber;j++)
-                    m_sampleRate[j]=newSR; //the given sample rate is taken also for all the others
-                m_commonSampleRate=newSR;
-                if (m_stokes==true) {
-                    m_frequency[2*inputId]=newFreq;
-                    m_frequency[2*inputId+1]=newFreq;
-                    m_bandWidth[2*inputId]=newBW;
-                    m_bandWidth[2*inputId+1]=newBW;
-                }
-                else {
-                    m_frequency[inputId]=newFreq;
-                    m_bandWidth[inputId]=newBW;
-                }
-                m_feedNumber[inputId]=newFeed;
-                m_bins[inputId]=newBins;
-                m_polarization[inputId]=newPol;
-                IRA::CString temp;
-                if (m_polarization[inputId]==Backends::BKND_LCP)
-                    temp="LCP";
-                else if (m_polarization[inputId]==Backends::BKND_RCP)
-                    temp="RCP";
-                else
-                    temp="FULL_STOKES";
-                ACS_LOG(LM_FULL_INFO,"CCommandLine::setConfiguration()",(LM_NOTICE,"SECTION_CONFIGURED %ld,FREQ=%lf,BW=%lf,FEED=%ld,POL=%s,SR=%lf,BINS=%ld",inputId,m_frequency[inputId],newBW,m_feedNumber[inputId],
-                    (const char *)temp,newSR,m_bins[inputId]));
-            }
-        }
-        catch (...) {
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::setSection()",(LM_NOTICE,"BACKEND_SKARAB_SET_SECTION ERROR"));
-        }
+    try {
+        sendBackendCommand(Command::setSection(inputId, newFreq, newBW, newFeed, newPol, newSR, newBins));
+    } catch (...) {
+        // A failed hardware reconfiguration can leave the old section unusable.
+        invalidateConfiguration();
+        throw;
     }
-    if (m_stationMED == true) {
-        try {
-            Message request = Command::setSection(inputId, newFreq, newBW, newFeed, newPol, newSR, newBins);
-            Message reply = sendBackendCommand(request);
-            if (reply.is_success_reply()) {
-                for (int j=0;j<m_sectionsNumber;j++)
-                    m_sampleRate[j]=newSR; //the given sample rate is taken also for all the others
-                m_commonSampleRate=newSR;
-                if (m_stokes==true) {
-                    m_frequency[2*inputId]=newFreq;
-                    m_frequency[2*inputId+1]=newFreq;
-                    m_bandWidth[2*inputId]=newBW;
-                    m_bandWidth[2*inputId+1]=newBW;
-                }
-                else {
-                    m_frequency[inputId]=newFreq;
-                    m_bandWidth[inputId]=newBW;
-                }
-                m_feedNumber[inputId]=newFeed;
-                m_bins[inputId]=newBins;
-                m_polarization[inputId]=newPol;
-                IRA::CString temp;
-                if (m_polarization[inputId]==Backends::BKND_LCP)
-                    temp="LCP";
-                else if (m_polarization[inputId]==Backends::BKND_RCP)
-                    temp="RCP";
-                else
-                    temp="FULL_STOKES";
-                ACS_LOG(LM_FULL_INFO,"CCommandLine::setConfiguration()",(LM_NOTICE,"SECTION_CONFIGURED %ld,FREQ=%lf,BW=%lf,FEED=%ld,POL=%s,SR=%lf,BINS=%ld",inputId,m_frequency[inputId],newBW,m_feedNumber[inputId],
-                (const char *)temp,newSR,m_bins[inputId]));
-            }
-        }
-        catch (...) {
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::setSection()",(LM_NOTICE,"BACKEND_SKARAB_SET_SECTION ERROR"));
-        }
+    for (long j = 0; j < m_sectionsNumber; ++j) m_sampleRate[j] = newSR;
+    m_commonSampleRate = newSR;
+    const long first = m_stokes ? 2 * inputId : inputId;
+    m_frequency[first] = newFreq;
+    m_bandWidth[first] = newBW;
+    if (m_stokes) {
+        m_frequency[first + 1] = newFreq;
+        m_bandWidth[first + 1] = newBW;
     }
-    }
+    m_feedNumber[inputId] = newFeed;
+    m_bins[inputId] = newBins;
+    m_polarization[inputId] = static_cast<Backends::TPolarization>(newPol);
+    ACS_LOG(LM_FULL_INFO, "CCommandLine::setConfiguration()",
+            (LM_NOTICE,"SECTION_CONFIGURED %ld,FREQ=%lf,BW=%lf,FEED=%ld,POL=%ld,SR=%lf,BINS=%ld",
+             inputId,newFreq,newBW,newFeed,newPol,newSR,newBins));
 }
 
 void CCommandLine::getZeroTPI(DWORD *tpi) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
@@ -767,59 +504,34 @@ void CCommandLine::getZeroTPI(DWORD *tpi) throw (ComponentErrors::TimeoutExImpl,
     }*/
 }
 
-void CCommandLine::getTpi(ACS::doubleSeq& tpi) throw (ComponentErrors::TimeoutExImpl,
-        BackendsErrors::ConnectionExImpl,ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,
-        BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl)
+void CCommandLine::getTpi(ACS::doubleSeq& tpi)
 {
     getSample(tpi,false);
 }
 
-void CCommandLine::getZero(ACS::doubleSeq& tpi) throw (ComponentErrors::TimeoutExImpl,
-        BackendsErrors::ConnectionExImpl,ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,
-        BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl)
+void CCommandLine::getZero(ACS::doubleSeq& tpi)
 {
     getSample(tpi,true);
 }
 
-void CCommandLine::getSample(ACS::doubleSeq& tpi,bool zero) throw (ComponentErrors::TimeoutExImpl,
-        BackendsErrors::ConnectionExImpl,ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,
-        BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl)
+void CCommandLine::getSample(ACS::doubleSeq& tpi, bool zero)
 {
-    AUTO_TRACE("CCommandLine::getSample()");
-    try {
-        Message reply = sendBackendCommand(Command::getTpi(m_TsysRange_freq,m_TsysRange_bw));
-        if(reply.is_success_reply()){
-            tpi.length(m_inputsNumber/*m_sectionsNumber*/);
-            for (int j=0;j<m_inputsNumber/*m_sectionsNumber*/;j++) {
-                tpi[j]=(double)reply.get_argument<double>(j);
-                //if (zero) m_tpiZero[j]=tpi[j]/(double)m_integration; // in case of tpiZero we store it......
-                if (zero)
-                    m_tpiZero[j]=tpi[j]=0.0; // in case of tpiZero we store it......
-            }
-        }
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::getTpi()",(LM_NOTICE,"BACKEND_SKARAB_GET-TPI ERROR"));
+    requireInitialized();
+    const auto reply = sendBackendCommand(Command::getTpi(m_TsysRange_freq, m_TsysRange_bw));
+    // Publish only after validating the entire vector, including both polarizations.
+    tpi.length(m_inputsNumber);
+    for (long j = 0; j < m_inputsNumber; ++j) {
+        tpi[j] = zero ? 0.0 : reply.samples[j];
+        if (zero) m_tpiZero[j] = 0.0;
     }
 }
 
-void CCommandLine::getRms(ACS::doubleSeq& rms) throw (ComponentErrors::TimeoutExImpl,
-        BackendsErrors::ConnectionExImpl,ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,
-        BackendsErrors::MalformedAnswerExImpl,BackendsErrors::BackendBusyExImpl)
+void CCommandLine::getRms(ACS::doubleSeq& rms)
 {
-    AUTO_TRACE("CCommandLine::getRms()");
-    try {
-        Message reply = sendBackendCommand(Command::getRms());
-        if(reply.is_success_reply()){
-            rms.length(m_inputsNumber/*m_sectionsNumber*/);
-            for (int j=0;j<m_inputsNumber/*m_sectionsNumber*/;j++) {
-                rms[j]=(double)reply.get_argument<double>(j);
-            }
-        }
-    }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::getRms()",(LM_NOTICE,"BACKEND_SKARAB_GET-RMS ERROR"));
-    }
+    requireInitialized();
+    const auto reply = sendBackendCommand(Command::getRms());
+    rms.length(m_inputsNumber);
+    for (long j = 0; j < m_inputsNumber; ++j) rms[j] = reply.samples[j];
 }
 
 void CCommandLine::setDefaultConfiguration(const IRA::CString & config) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
@@ -829,7 +541,7 @@ void CCommandLine::setDefaultConfiguration(const IRA::CString & config) throw (C
     if (config.Compare("SKARAB_1")==0 || config.Compare("SKARAB_3")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0 || config.Compare("SKARAB_7")==0 || config.Compare("SKARAB_8")==0 || 
             config.Compare("SKARAB_9")==0 || config.Compare("SKARAB_10")==0 || config.Compare("SKARAB_12")==0 || config.Compare("SKARAB_14")==0 || config.Compare("SKARAB_16")==0 || config.Compare("SKARAB_18")==0
 	    || config.Compare("SKARAB_20")==0 || config.Compare("SKARAB_22")==0 || config.Compare("SKARAB_24")==0 || config.Compare("SKARAB_26")==0 || config.Compare("SKARAB_28")==0 || config.Compare("SKARAB_30")==0
-        || config.Compare("SKARAB_32") || config.Compare("SKARAB_34")==0) {
+        || config.Compare("SKARAB_32")==0 || config.Compare("SKARAB_34")==0) {
         m_inputsNumber=m_sectionsNumber;
         m_stokes=false;
     }
@@ -848,171 +560,80 @@ void CCommandLine::setTargetFileName(const char *conf)
     m_targetFileName = (const char*)conf;
 }
 
-void CCommandLine::sendTargetFileName() throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl)
+void CCommandLine::sendTargetFileName()
 {
-    AUTO_TRACE("CCommandLine::sendTargetFileName()");
-    int res;
-    WORD len;
-    char sBuff[SENDBUFFERSIZE];
-    char rBuff[RECBUFFERSIZE];
-    // I do not check for backend busy because this is a call done at the initialization and never repeated
-    if (!checkConnection()) {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::sendTargetFileName()");
-    }
-    strcpy (sBuff,"?set-filename,");
-    strcat (sBuff,(const char*)m_targetFileName);
-    strcat (sBuff,"\r\n");
-    len = strlen (sBuff);
-
-    if ((res=sendBuffer(sBuff,len))==SUCCESS) {
-        res=receiveBuffer(rBuff,RECBUFFERSIZE);
-        //printf("set-filename = %s\n",rBuff);
-    }
-    if (res>0) { // operation was ok.
-        //if (!CProtocol::setConfiguration(rBuff)) {
-        //    _THROW_EXCPT(BackendsErrors::NakExImpl,"CCommandLine::setTargetFileName()");
-        //}
-    }
-    else if (res==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::sendTargetFileName()");
-    }
-    else if (res==WOULDBLOCK) {
-        _THROW_EXCPT(ComponentErrors::TimeoutExImpl,"CCommandLine::sendTargetFileName()");
-    }
-    else {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::sendTargetFileName()");
-    }
-    ACS_LOG(LM_FULL_INFO,"CCommandLine::sendTargetFileName()",(LM_NOTICE,"targetFileName SENT"));
+    sendBackendCommand(Command::setFilename((const char*)m_targetFileName));
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::sendTargetFileName()",(LM_NOTICE,"SKARAB_FILENAME_ACCEPTED"));
 }
 
-void CCommandLine::setup(const char *conf) throw (BackendsErrors::BackendBusyExImpl,BackendsErrors::ConfigurationErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-        ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,ComponentErrors::CDBAccessExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ReplyNotValidExImpl,BackendsErrors::BackendFailExImpl)
+void CCommandLine::setup(const char *conf)
 {
-    AUTO_TRACE("CCommandLine::setup()");
+    checkIdle();
+    CConfiguration::TBackendSetup setup;
+    if (!conf || !*conf || !m_configuration->getSetupFromID(conf, setup) || setup.sections <= 0) {
+        _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
+    }
 
-    int inputs;
-
-    /*    if (getIsBusy()) {
-        _EXCPT(BackendsErrors::BackendBusyExImpl,impl,"CCommandLine::setup()");
-        throw impl;
-    }*/
     ACSErr::Completion_var completion;
-    m_receiverRef = m_receiversBoss->actualSetup ();
-    m_receiver = m_receiverRef->get_sync (completion.out ());
-    m_recstr = IRA::CString (m_receiver);
-
-	m_sectionsNumber=0;
-	m_inputsNumber=0;
-
-   if (m_recstr.Compare("KKG")==0) {
-                inputs=14;
-                m_freq = 0.0;
-            }
-            if (m_recstr.Compare("CCB")==0) {
-                inputs=2;
-                m_freq = 0.0;
-            }
-            if (m_recstr.Compare("CCG")==0) {
-                inputs=2;
-                m_freq = 0.0;
-            }
-            if (m_recstr.Compare("CHC")==0) {
-                inputs=2;
-                m_freq = 1.0;
-                m_startFreq = 450.0;
-            }
-            if (m_recstr.Compare("CCC")==0) {
-                inputs=2;
-                m_freq = 1.0;
-                m_startFreq = 450.0;
-            }
-            if (m_recstr.Compare("KKC")==0) {
-                inputs=2;
-                m_freq = 1.0;
-                m_startFreq = 1000.0;
-            }
-
-    if (!initializeConfiguration(conf)) {
-        _EXCPT(BackendsErrors::ConfigurationErrorExImpl,impl,"CCommandLine::setup()");
+    try {
+        m_receiverRef = m_receiversBoss->actualSetup();
+        if (CORBA::is_nil(m_receiverRef.in())) {
+            _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
+        }
+        m_receiver = m_receiverRef->get_sync(completion.out());
+        ACSErr::CompletionImpl result(completion.in());
+        if (!result.isErrorFree()) {
+            _ADD_BACKTRACE(ComponentErrors::CouldntGetAttributeExImpl, impl, result, "CCommandLine::setup()");
+            impl.setComponentName("RECEIVERS/Boss");
+            impl.setAttributeName("actualSetup");
+            throw impl;
+        }
+    } catch (CORBA::SystemException& ex) {
+        _EXCPT(ComponentErrors::CORBAProblemExImpl, impl, "CCommandLine::setup()");
+        impl.setName(ex._name());
+        impl.setMinor(ex.minor());
         throw impl;
     }
+    const std::string receiver(m_receiver.in() ? m_receiver.in() : "");
+    if (receiver.empty()) {
+        _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
+    }
+
+    // Configuration changes can invalidate the previous mode even on failure.
+    invalidateConfiguration();
     try {
-        Message request = Command::setConfiguration(string((const char*)conf));
-        Message reply = sendBackendCommand(request);
-        if(reply.is_success_reply()) {
-            setDefaultConfiguration(conf);
-            //m_filter=2350.0;
-            //for (int i=0;i<inputs;i++) {
-            //for (int i=0;i<m_inputsNumber;i++) {
-            //for (int i=0;i<2;i++) {
-            //    m_totalPower->setSection(i,-1, m_filter, -1, -1, -1, -1);
-            //    ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"TOTALPOWER_FILTER_CONFIGURED %d,FILTER=%lf",i,m_filter));
-            //}
-        }
-        Message request2 = Command::setReceiverName(string((const char*)m_recstr));
-        Message reply2 = sendBackendCommand(request2);
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"BACKEND_SKARAB_INITIALIZED, CONFIGURATION: %s",conf));
-	    ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"BACKEND_SKARAB_INITIALIZED, inputs: %d , sections: %d",m_inputsNumber,m_sectionsNumber));
-        m_SkarabInitialized = true;
+        sendBackendCommand(Command::setReceiverName(receiver));
+        sendBackendCommand(Command::setConfiguration(conf));
+    } catch (ACSErr::ACSbaseExImpl&) {
+        ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",
+                (LM_ERROR,"SKARAB_INITIALIZATION_FAILED configuration=%s receiver=%s",conf,receiver.c_str()));
+        throw;
     }
-    catch (...) {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",(LM_NOTICE,"BACKEND_SKARAB_INITIALIZATION ERROR, CONFIGURATION: %s",conf));
+
+    m_recstr = receiver.c_str();
+    m_freq = 0.0;
+    if (receiver == "CHC" || receiver == "CCC" || receiver == "KKC") {
+        m_freq = 1.0;
+        m_startFreq = receiver == "KKC" ? 1000.0 : 450.0;
     }
+    initializeConfiguration(setup);
+    setDefaultConfiguration(conf);
+    if (m_sectionsNumber <= 0 || m_inputsNumber <= 0) {
+        invalidateConfiguration();
+        _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
+    }
+    m_configuredInputs = m_inputsNumber;
+    m_activeSetup = conf;
+    m_SkarabInitialized = true;
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",
+            (LM_NOTICE,"SKARAB_INITIALIZED configuration=%s receiver=%s inputs=%ld sections=%ld",
+             conf,receiver.c_str(),m_inputsNumber,m_sectionsNumber));
 }
 
-void CCommandLine::checkTime() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::MalformedAnswerExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl)
+void CCommandLine::checkTime()
 {
-    if (!checkConnection()) {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::checkTime()");
-    }
-    /*Message request = Command::time();
-    Message reply = sendBackendCommand(request);
-    string _time = reply.get_argument<string>(0);
-    if(reply.is_success_reply())
-        strcpy(time, _time.c_str());
-    return _time.length();*/
-
-    /*char sBuff[SENDBUFFERSIZE];
-    char rBuff[RECBUFFERSIZE];
-    WORD len;
-    int res;
-    ///the check of th ebusy status is not done because this time chek must be performed also during sampling.
-    if (!checkConnection()) {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::checkTime()");
-    }
-    len=CProtocol::checkBackendTime(sBuff); // get the buffer
-    if ((res=sendBuffer(sBuff,len))==SUCCESS) {
-        res=receiveBuffer(rBuff,RECBUFFERSIZE);
-    }
-    if (res>0) { // operation was ok.
-        bool sync;
-        if (!CProtocol::checkBackendTime(rBuff,m_configuration->getTimeTollerance(),sync)) {
-            _THROW_EXCPT(BackendsErrors::MalformedAnswerExImpl,"CCommandLine::checkTime()");
-        } else if (!sync) {
-            _IRA_LOGFILTER_LOG(LM_WARNING,"CCommandLine::checkTime()","BACKEND_CLOCK_NOT_SYNCHRONIZED");
-            setStatusField(TIME_SYNC);
-        }
-        else {
-            clearStatusField(TIME_SYNC);
-        }
-    }
-    else if (res==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::checkTime()");
-    }
-    else if (res==WOULDBLOCK) {
-        _THROW_EXCPT(ComponentErrors::TimeoutExImpl,"CCommandLine::checkTime()");
-    }
-    else {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::checkTime()");
-    }*/
+    ACS::Time time;
+    getTime(time);
 }
 
 void CCommandLine::setTime()  throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
@@ -1062,30 +683,17 @@ void CCommandLine::setTime()  throw (ComponentErrors::TimeoutExImpl,BackendsErro
     */
 }
 
-void CCommandLine::activateCalSwitching(const long& interleave) throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::NotAllowedExImpl)
+void CCommandLine::activateCalSwitching(const long& interleave)
 {
     AUTO_TRACE("CCommandLine::activateCalSwitching()");
-    /*int res;
-    WORD len;
-    char sBuff[SENDBUFFERSIZE];
-    char rBuff[RECBUFFERSIZE];*/
-    if (getIsBusy()) {
-        _EXCPT(BackendsErrors::BackendBusyExImpl,impl,"CCommandLine::setTime()");
-        throw impl;
-    }
-    /*if (!checkConnection()) {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::setTime()");
-    }*/
-    Message request = Command::calOn(interleave);
-    Message reply = sendBackendCommand(request);
-    if(reply.is_success_reply()){
-        // TBD
-    }
+    checkIdle();
+    requireInitialized();
     if (!m_calSwitchingEnabled) {
         _EXCPT(ComponentErrors::NotAllowedExImpl,impl,"CCommandLine::activateCalSwitching()");
         throw impl;
     }
     if (interleave>=0) {
+        sendBackendCommand(Command::calOn(interleave));
         m_calPeriod=interleave;
         if (m_calPeriod>0) {
             ACS_LOG(LM_FULL_INFO,"CCommandLine::activateCalSwitching()",(LM_NOTICE,"CALIBRATION_DIODE_SWITCHING_ON"));
@@ -1096,123 +704,58 @@ void CCommandLine::activateCalSwitching(const long& interleave) throw (BackendsE
     }
 }
 
-void CCommandLine::setEnabled(const ACS::longSeq& en) throw (BackendsErrors::BackendBusyExImpl, BackendsErrors::ConfigurationErrorExImpl, ComponentErrors::ValueOutofRangeExImpl)
+void CCommandLine::setEnabled(const ACS::longSeq& en)
 {
-    int bound;
-    int i;
-    long m_en[4];
-//    bool kkg77 = false;
-//    IRA::CString recstr;
-//    ACS::ROstring_var receiverRef;
-//    CORBA::String_var receiver;
-//    ACSErr::Completion_var completion;
+    requireInitialized();
+    if (m_backendStatus & (1 << BUSY)) {
+        _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::setEnabled()");
+    }
+    if (en.length() != 2) {
+        _EXCPT(ComponentErrors::ValidationErrorExImpl, impl, "CCommandLine::setEnabled()");
+        impl.setReason("enable expects two feed identifiers");
+        throw impl;
+    }
+    const bool kkg = m_recstr.Compare("KKG") == 0;
+    const bool all = kkg && en[0] == 7 && en[1] == 7;
+    const long maxFeed = kkg ? 6 : 0;
+    const long inputs = all ? 14 : (en[0] == en[1] ? 2 : 4);
+    if (inputs > m_configuredInputs || (!all &&
+        (en[0] < 0 || en[0] > maxFeed || en[1] < 0 || en[1] > maxFeed))) {
+        _EXCPT(ComponentErrors::ValueOutofRangeExImpl, impl, "CCommandLine::setEnabled()");
+        impl.setValueName("feed");
+        throw impl;
+    }
 
-    /* if (getIsBusy()) {
-        _EXCPT(BackendsErrors::BackendBusyExImpl,impl,"CCommandLine::setEnabled()");
-        throw impl;
-    }*/
-    if (m_SkarabInitialized == true) {
-        if ((long)en.length()!=2/*m_sectionsNumber*/) {
-        /*errore;*/
-        }
-        /*else {
-            bound=en.length();
-        }
-        for (int i=0;i<bound;i++) {
-            if (en[i]>0) m_enabled[i]=true;
-            else if (en[i]==0) m_enabled[i]=false;
-        }*/
-//        receiverRef = m_receiversBoss->actualSetup ();
-//        receiver = receiverRef->get_sync (completion.out ());
-//        recstr = IRA::CString (receiver);
-        if ((m_recstr.Compare("KKG")==0) && (en[0]==7 && en[1]==7)) {
-            m_en[0]=m_en[2]=7;
-            m_kkg77=true;
-        }
-        if (m_kkg77 == false) {
-            if (m_recstr.Compare("KKG")==0) {
-                if ((en[0] < 0) || (en[0] > 6)) {
-                    _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setEnabled()");
-                    impl.setValueName("feed");
-                    throw impl;
-                }
-                if ((en[1] < 0) || (en[1] > 6)) {
-                    _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setEnabled()");
-                    impl.setValueName("feed");
-                    throw impl;
-                }
-            }
-            if ((m_recstr.Compare("CCB")==0) || (m_recstr.Compare("CCG")==0) || (m_recstr.Compare("CHC")==0) || (m_recstr.Compare("KKC")==0) || (m_recstr.Compare("CCC")==0)) {
-                if (en[0] != 0) {
-                    _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setEnabled()");
-                    impl.setValueName("feed");
-                    throw impl;
-                }
-                if (en[1] != 0) {
-                    _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setEnabled()");
-                    impl.setValueName("feed");
-                    throw impl;
-                }
-            }
-            if (en[0] == en[1]) { // central feed
-                m_inputsNumber = 2;
-                if (m_stokes == false)
-                    m_sectionsNumber = 2;
-                if (m_stokes == true)
-                    m_sectionsNumber = 1;
-                m_beams = 1; // TBC !!!
-            }
-            else { // nodding
-                m_inputsNumber = 4;
-                if (m_stokes == false)
-                    m_sectionsNumber = 4;
-                if (m_stokes == true)
-                    m_sectionsNumber = 2;
-                m_beams = 2; // TBC !!!
-            }
-            m_en[0] = en[0];
-            m_en[1] = en[0];
-            m_en[2] = en[1];
-            m_en[3] = en[1];
-            for (i=0;i<m_inputsNumber;i++) {
-                m_feedNumber[i] = m_en[i];
-            }
-        }
-        Message request = Command::setEnable(m_en[0],m_en[2]);
-        Message reply = sendBackendCommand(request);
-        if (reply.is_success_reply()) {
-            // TBD
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::setEnabled()",(LM_NOTICE,"FEEDS enabled"));
-        }
+    sendBackendCommand(Command::setEnable(en[0], en[1]));
+    m_receiverActive = true;
+    m_inputsNumber = inputs;
+    m_sectionsNumber = m_stokes ? inputs / 2 : inputs;
+    m_beams = inputs / 2;
+    for (long i = 0; i < inputs; ++i) {
+        m_feedNumber[i] = all ? i / 2 : en[i / 2];
     }
-    else {
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::setEnabled()",(LM_NOTICE,"BCK SKARAB NOT INITIALIZED"));
-        _EXCPT(BackendsErrors::ConfigurationErrorExImpl,impl,"CCommandLine::setEnabled()");
-        throw impl;
-    }
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::setEnabled()",
+            (LM_NOTICE,"SKARAB_FEEDS_ENABLED inputs=%ld",m_inputsNumber));
 }
 
-void CCommandLine::setIntegration(const long& integration)  throw (BackendsErrors::BackendBusyExImpl, ComponentErrors::ValueOutofRangeExImpl)
+void CCommandLine::setIntegration(const long& integration)
 {
-    AUTO_TRACE("CCommandLine::setIntegration()");
-    /*if (getIsBusy()) {
-        _EXCPT(BackendsErrors::BackendBusyExImpl,impl,"CCommandLine::setIntegration()");
-        throw impl;
-    }*/
-        m_integration = integration;
-    if (m_integration>=MIN_INTEGRATION && m_integration <= MAX_INTEGRATION) {
-        Message request = Command::setIntegration(integration);
-        Message reply = sendBackendCommand(request);
-        if (reply.is_success_reply()) {
-            // TBD
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::setIntegration()",(LM_NOTICE,"INTEGRATION is now %ld (millisec)",m_integration));
-        }
-    }
-    else {
+    if (integration < MIN_INTEGRATION || integration > MAX_INTEGRATION) {
         _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setIntegration()");
         impl.setValueName("integration");
+        impl.setValueLimit(integration < MIN_INTEGRATION ? MIN_INTEGRATION : MAX_INTEGRATION);
+        ACS_LOG(LM_FULL_INFO, "CCommandLine::setIntegration()",
+                (LM_ERROR, "SKARAB_INVALID_INTEGRATION requested=%ld min=%d max=%d unit=ms",
+                 integration, MIN_INTEGRATION, MAX_INTEGRATION));
         throw impl;
     }
+    requireInitialized();
+    if (m_backendStatus & (1 << BUSY)) {
+        _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::setIntegration()");
+    }
+    sendBackendCommand(Command::setIntegration(integration));
+    m_integration = integration;
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::setIntegration()",(LM_NOTICE,"SKARAB_INTEGRATION_MS=%ld",m_integration));
 }
 
 void CCommandLine::getAttenuation(ACS::doubleSeq& att) throw (ComponentErrors::SocketErrorExImpl,
@@ -1253,26 +796,19 @@ void CCommandLine::getFrequencyAttr(ACS::doubleSeq& freq) const
 
 void CCommandLine::getBackendStatus(DWORD& status)
 {
-    AUTO_TRACE("CCommandLine::getBackendStatus()");
-    try {
-        Message request = Command::status();
-        Message reply = sendBackendCommand(request);
-        if(reply.is_success_reply()) {
-            string _status = reply.get_argument<string>(2);
-            //strcpy(status, _status.c_str());
-            status=atof(_status.c_str());
-            if (status == 0)
-                clearStatusField(BUSY);
-            if (status == 1)
-                setStatusField(BUSY);
-
-        }
+    const auto reply = sendBackendCommand(Command::status());
+    m_receiverActive = reply.acquiring;
+    const std::string& state = reply.fields[1];
+    if (state == "parked" || state == "configuration-required" || state == "unconfigured") {
+        invalidateConfiguration();
     }
-    catch (...) {
-         ACS_LOG(LM_FULL_INFO,"CCommandLine::getBackendStatus()",(LM_NOTICE,"BACKEND_SKARAB_GET_STATUS_ERROR"));
+    // The remote receiver can be active independently of our BulkData job.
+    status = m_backendStatus;
+    if (m_receiverActive) status |= (1 << BUSY);
+    if (state == "error") {
+        status |= (1 << DATALINERROR);
+        _IRA_LOGFILTER_LOG(LM_ERROR, "CCommandLine::getBackendStatus()", "SKARAB_REPORTED_ERROR");
     }
-    //return _status.length();
-    return status;
 }
 
 void CCommandLine::getSampleRate(ACS::doubleSeq& sr) const
@@ -1399,41 +935,14 @@ void CCommandLine::getBandWidthAttr(ACS::doubleSeq& bw) const
         bw[i]=m_bandWidth[i];
     }
 }
-void CCommandLine::getTime(ACS::Time& tt) throw (ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,
-        BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ConnectionExImpl)
+void CCommandLine::getTime(ACS::Time& tt)
 {
-    AUTO_TRACE("CCommandLine::getTime()");
-    TIMEDIFFERENCE bkndTime;
-    TIMEVALUE tm;
-    long long seconds;
-    long second,minute,hour,day;
-    try {
-        Message request = Command::time();
-        Message reply = sendBackendCommand(request);
-        if(reply.is_success_reply()) {
-            seconds=reply.get_argument<long long>(0);
-            day=seconds/86400;
-            seconds%=86400;
-            hour=seconds/3600;
-            seconds%=3600;
-            minute=seconds/60;
-            second=seconds % 60;
-            bkndTime.day(day);
-            bkndTime.hour(hour);
-            bkndTime.minute(minute);
-            bkndTime.second(second);
-            tm.reset();
-            tm.normalize(true);
-            tm.year(1970);
-            tm.month(1);
-            tm.day(1);
-            tm+=bkndTime.value();
-            tt=tm.value().value;
-        }
+    const auto reply = sendBackendCommand(Command::time());
+    // Wire time and ACS time are both in 100 ns ticks, with different epochs.
+    if (reply.unixTicks > std::numeric_limits<ACS::Time>::max() - ACSTIME2UNIXEPOCHOFFSET) {
+        _THROW_EXCPT(BackendsErrors::MalformedAnswerExImpl, "CCommandLine::getTime()");
     }
-    catch (...) {
-         ACS_LOG(LM_FULL_INFO,"CCommandLine::getTime()",(LM_NOTICE,"BACKEND_SKARAB_GET_TIME_ERROR"));
-    }
+    tt = reply.unixTicks + ACSTIME2UNIXEPOCHOFFSET;
 }
 
 void CCommandLine::fillMainHeader(Backends::TMainHeader& bkd)
@@ -1450,8 +959,7 @@ void CCommandLine::fillMainHeader(Backends::TMainHeader& bkd)
 void CCommandLine::fillChannelHeader(Backends::TSectionHeader *chHr,const long& size)
 {
     long index=0;
-    for (int i=0;i<m_sectionsNumber;i++) {
-    //for (int i=0;i<m_inputsNumber;i++) {
+    for (int i=0; i<m_sectionsNumber && index<size; ++i) {
                 //printf("i = %d\n", i);
         //if (m_enabled[i]) {
         //    if (index<size) {
@@ -1526,315 +1034,138 @@ bool CCommandLine::resultingSampleRate(const long& integration,const double& sr,
     return res;
 }
 
-// Protected Methods
-
-void CCommandLine::onConnect(int ErrorCode)
+void CCommandLine::invalidateConfiguration()
 {
-    CError Tmp;
-    if (getStatus()==CNTDING) { // if the line is connecting.......
-        if (ErrorCode==0) {
-            if (EventSelect(Tmp,E_CONNECT,false)==SUCCESS) {
-                setStatus(CNTD);
-                CSocket::setStatus(IRA::CSocket::READY); // force the socket status to be ready.....
-                try {
-                    //stopDataAcquisitionForced(); // ask the backend to exit the data transfering mode......
-                }
-                catch (ACSErr::ACSbaseExImpl& ex) {
+    m_SkarabInitialized = false;
+    m_activeSetup.clear();
+    m_verifySetup = false;
+    m_sectionsNumber = m_inputsNumber = m_configuredInputs = m_beams = 0;
+    m_integration = 0;
+    m_stokes = false;
+}
 
-                }
-                clearStatusField(BUSY);
-                m_reiniting=true; // ask to the datasocket to accept connection again
-                ACS_LOG(LM_FULL_INFO,"CCommandLine::onConnect()",(LM_NOTICE,"SOCKET_RECONNECTED"));
-            }
-        }
-        else {
-            setStatus(NOTCNTD);
-            ACS_DEBUG_PARAM("CCommandLine::onConnect()","Reconnection failed, exit code is %d",ErrorCode);
-        }
+void CCommandLine::checkIdle()
+{
+    if (m_receiverActive && !(m_backendStatus & (1 << BUSY))) {
+        DWORD status;
+        getBackendStatus(status);
+    }
+    if (getIsBusy()) {
+        _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::checkIdle()");
     }
 }
 
-void CCommandLine::onTimeout(WORD EventMask)
+void CCommandLine::requireInitialized()
 {
-    if ((EventMask&E_CONNECT)==E_CONNECT) {
-        ACS_DEBUG("CCommandLine::onTimeout()","Reconnection timed-out, keep trying....");
+    if (m_SkarabInitialized && m_verifySetup) {
+        const auto config = sendBackendCommand(Command::getConfiguration());
+        DWORD status;
+        getBackendStatus(status);
+        if (config.fields[0] != m_activeSetup || (status & (1 << DATALINERROR))) {
+            invalidateConfiguration();
+        }
+        m_verifySetup = false;
+    }
+    if (!m_SkarabInitialized || m_inputsNumber <= 0) {
+        _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::requireInitialized()");
     }
 }
 
-// private methods
-
-IRA::CSocket::OperationResult CCommandLine::sendBuffer(char *Msg,WORD Len)
+void CCommandLine::reportCommandError(const char* routine, const std::string& command, const SkarabControl::Error& error)
 {
-    int NWrite;
-    int BytesSent;
-    BytesSent=0;
-    while (BytesSent<Len) {
-        if ((NWrite=Send(m_Error,(const void *)(Msg+BytesSent),Len-BytesSent))<0) {
-            if (NWrite==WOULDBLOCK) {
-                setStatus(NOTCNTD);
-                _IRA_LOGFILTER_LOG(LM_CRITICAL,"CCommandLine::sendBuffer()","SOCKET_DISCONNECTED - remote side shutdown");
-                return WOULDBLOCK;
-            }
-            else {
-                setStatus(NOTCNTD);
-                CString app;
-                app.Format("SOCKET_DISCONNECTED - %s",(const char *)m_Error.getFullDescription());
-                _IRA_LOGFILTER_LOG(LM_CRITICAL,"CCommandLine::sendBuffer()",(const char*)app);
-                return FAIL;
-            }
-        }
-        else { // success
-            BytesSent+=NWrite;
-        }
+    if (!m_channel.connected()) {
+        setStatusField(CMDLINERROR);
+        m_verifySetup = m_SkarabInitialized;
     }
-    if (BytesSent==Len) {
-        return SUCCESS;
-   }
-    else {
-        _SET_ERROR(m_Error,CError::SocketType,CError::SendError,"CCommandLine::SendBuffer()");
-        return FAIL;
+    const std::string reason = "SKARAB command=" + command + " reason=" + error.what();
+    _IRA_LOGFILTER_LOG(LM_ERROR, routine, reason.c_str());
+    _EXCPT(BackendsErrors::BackendFailExImpl, cause, routine);
+    cause.setReason(reason.c_str());
+    // Preserve the command and the complete reason in the ACS exception chain.
+    switch (error.kind) {
+    case SkarabControl::Error::Connection: {
+        _THROW_EXCPT_FROM_EXCPT(BackendsErrors::ConnectionExImpl, cause, routine);
+    }
+    case SkarabControl::Error::Timeout: {
+        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::TimeoutExImpl, cause, routine);
+    }
+    case SkarabControl::Error::Socket: {
+        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl, cause, routine);
+    }
+    case SkarabControl::Error::Malformed: {
+        _THROW_EXCPT_FROM_EXCPT(BackendsErrors::MalformedAnswerExImpl, cause, routine);
+    }
+    case SkarabControl::Error::Mismatch: {
+        _THROW_EXCPT_FROM_EXCPT(BackendsErrors::ReplyNotValidExImpl, cause, routine);
+    }
+    case SkarabControl::Error::BadRequest:
+    case SkarabControl::Error::Rejected:
+        throw cause;
+    }
+    throw cause;
+}
+
+void CCommandLine::openChannel()
+{
+    if (!m_configuration) {
+        _THROW_EXCPT(BackendsErrors::ConnectionExImpl, "CCommandLine::openChannel()");
+    }
+    try {
+        m_channel.open((const char*)m_configuration->getAddress(), m_configuration->getPort(),
+                       m_configuration->getConnectTimeout(), m_configuration->getCommandLineTimeout());
+    } catch (const SkarabControl::Error& ex) {
+        reportCommandError("CCommandLine::openChannel()", "connect/version", ex);
+    }
+    clearStatusField(CMDLINERROR);
+}
+
+SkarabControl::Reply CCommandLine::sendBackendCommand(Message request)
+{
+    if (!m_channel.connected()) {
+        openChannel();
+        m_reiniting = true;
+        ACS_LOG(LM_FULL_INFO,"CCommandLine::sendBackendCommand()",(LM_NOTICE,"SKARAB_SOCKET_RECONNECTED"));
+    }
+    try {
+        return m_channel.exchange(request, m_configuration->getCommandLineTimeout(), m_inputsNumber);
+    } catch (const SkarabControl::Error& ex) {
+        reportCommandError("CCommandLine::sendBackendCommand()", request.get_name(), ex);
     }
 }
 
-int CCommandLine::receiveBuffer(char *Msg,WORD Len)
-{
-    char inCh;
-    int res;
-    int nRead=0;
-    TIMEVALUE Now;
-    TIMEVALUE Start;
-    CIRATools::getTime(Start);
-    while(true) {
-        res=Receive(m_Error,&inCh,1);
-        if (res==WOULDBLOCK) {
-            CIRATools::getTime(Now);
-            if (CIRATools::timeDifference(Start,Now)>m_configuration->getCommandLineTimeout()) {
-                m_bTimedout=true;
-                return WOULDBLOCK;
-            }
-            else {
-                CIRATools::Wait(0,20000);
-                continue;
-            }
-        }
-        else if (res==FAIL) {
-            setStatus(NOTCNTD);
-            CString app;
-            app.Format("SOCKET_DISCONNECTED - %s",(const char *)m_Error.getFullDescription());
-            _IRA_LOGFILTER_LOG(LM_CRITICAL,"CCommandLine::receiveBuffer()",(const char*)app);
-            return res;
-        }
-        else if (res==0) {
-            setStatus(NOTCNTD);
-            _IRA_LOGFILTER_LOG(LM_CRITICAL,"CCommandLine::receiveBuffer()","SOCKET_DISCONNECTED - remote side shutdown");
-            return res;
-        }
-        else {
-            if (inCh!=PROT_TERMINATOR_CH) {
-                Msg[nRead]=inCh;
-                nRead++;
-            }
-            else {
-                Msg[nRead]=0;
-                return nRead;
-            }
-        }
-    }
-}
-
-int CCommandLine::sendCommand(char *inBuff,const WORD& inLen,char *outBuff)
-{
-    OperationResult Res;
-    if ((Res=sendBuffer(inBuff,inLen))==SUCCESS) {
-        int bytes=receiveBuffer(outBuff,RECBUFFERSIZE);
-        return bytes;
-    }
-    else {  // send fails....m_Error already set by sendBuffer
-        return Res;
-    }
-}
-
-Message
-CCommandLine::sendBackendCommand(Message request)
-{
-    if (!checkConnection()) {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::sendBackendCommand()");
-    }
-    char sBuff[SENDBUFFERSIZE];
-    char rBuff[RECBUFFERSIZE];
-        strcpy (sBuff,request.toString(true).c_str());
-    int len = strlen (sBuff);
-        int res = 0;
-    if ((res=sendBuffer(sBuff,len))==SUCCESS) {
-        res=receiveBuffer(rBuff,RECBUFFERSIZE);
-    }
-    if (res>0) { // operation was ok.
-            clearStatusField(CCommandLine::BUSY);
-            setStatusField(SUSPEND);
-    }
-    else if (res==FAIL) {
-        _EXCPT_FROM_ERROR(ComponentErrors::IRALibraryResourceExImpl,dummy,m_Error);
-        dummy.setCode(m_Error.getErrorCode());
-        dummy.setDescription((const char*)m_Error.getDescription());
-        m_Error.Reset();
-        _THROW_EXCPT_FROM_EXCPT(ComponentErrors::SocketErrorExImpl,dummy,"CCommandLine::sendBackendCommand()");
-    }
-    else if (res==WOULDBLOCK) {
-        _THROW_EXCPT(ComponentErrors::TimeoutExImpl,"CCommandLine::sendBackendCommand()");
-    }
-    else {
-        _THROW_EXCPT(BackendsErrors::ConnectionExImpl,"CCommandLine::sendBackendCommand()");
-    }
-        Message reply(string(rBuff, res), true);
-        try {
-            reply.validate();
-        }
-    catch (BackendProtocolError& bpe) {
-        //TODO: somehow the reply is not valid
-            //we cannot proceed we need to throw an exception
-        _THROW_EXCPT(BackendsErrors::MalformedAnswerExImpl,"sendBackendCommand()");
-        }
-        if(!(reply.is_valid_reply_for(request)))
-        {
-            //TODO: this answer is not valid for this request, throw exception
-        _THROW_EXCPT(BackendsErrors::ReplyNotValidExImpl,"sendBackendCommand()");
-        }
-        if(!(reply.is_success_reply()))
-        {
-            //TODO: the reply has a FAIL o INVALID code, this must be
-            //managed
-        _EXCPT(BackendsErrors::BackendFailExImpl,impl,"sendBackendCommand()");
-        //impl.setReason("transfer job cannot be resumed in present configuration");
-        impl.setReason(reply.get_argument<string>(0).c_str());
-        throw impl;
-        }
-    return reply;
-}
-
-//int CCommandLine::getConfiguration(char* configuration)
 char* CCommandLine::getConfiguration()
 {
-    Message request = Command::getConfiguration();
-    try {
-        Message reply = sendBackendCommand(request);
-        if(reply.is_success_reply())
-        {
-            return CORBA::string_dup(reply.get_argument<string>(0).c_str());
-        }
-    }
-    catch (...) {
-    }
-
-    return CORBA::string_dup("");
+    return CORBA::string_dup(sendBackendCommand(Command::getConfiguration()).fields[0].c_str());
 }
 
 char* CCommandLine::getCommProtVersion()
 {
-    Message request = Command::version();
-    try
-    {
-        Message reply = sendBackendCommand(request);
-        if(reply.is_success_reply())
-        {
-            return CORBA::string_dup(reply.get_argument<string>(0).c_str());
-        }
-    }
-    catch(...) {
-    }
-
-    return CORBA::string_dup("");
+    return CORBA::string_dup(sendBackendCommand(Command::version()).fields[0].c_str());
 }
 
-bool CCommandLine::checkConnection()
-{
-    CError Tmp;
-    char sBuffer[RECBUFFERSIZE];
-    int rBytes;
-    if (m_bTimedout) { // if a previous time out happend....try if the buffer has still to be received
-        rBytes=receiveBuffer(sBuffer,RECBUFFERSIZE);
-        if (rBytes==WOULDBLOCK) { // if the operation would have block again.....declare the disconnection
-            setStatus(NOTCNTD);    // another timeout! something has happend
-            _IRA_LOGFILTER_LOG(LM_CRITICAL,"CCommandLine::checkConnection()","SOCKET_DISCONNECTED - timeout expired");
-        }
-        else if (rBytes==FAIL) {
-            // Nothing to do, this error will be handled below....
-        }
-        else if (rBytes==0) {
-            // Nothing to do, this error will be handled below....
-        }
-        else {
-            m_bTimedout=false; // timeout recovered
-        }
-    }
-    if (getStatus()==CNTD)  {
-        return true;
-    }
-    else if (getStatus()==CNTDING) {
-        return false;
-    }
-    else {  // socket is not connected....
-        // try to close the socket, if it is already closed : never known....
-        Close(Tmp);
-        Tmp.Reset();
-        m_bTimedout=false;
-        // this will create the socket in blocking mode.....
-        if (Create(Tmp,STREAM)==SUCCESS) {
-            // Put the socket in non-blocking mode, registers the onconnect event....and allow some seconds to complete!
-            if (EventSelect(Tmp,E_CONNECT,true,m_configuration->getConnectTimeout())==SUCCESS) {
-                OperationResult Res;
-                ACS_DEBUG("CCommandLine::checkConnection()","Trying to reconnect");
-                Res=Connect(Tmp,m_configuration->getAddress(),m_configuration->getPort());
-                if (Res==WOULDBLOCK) {
-                    setStatus(CNTDING);
-                }
-                else if (Res==SUCCESS) {
-                    setStatus(CNTD);
-                    try {
-                        //stopDataAcquisitionForced(); // ask the backend to exit the data transfering mode......
-                    }
-                    catch (ACSErr::ACSbaseExImpl& ex) {
-
-                    }
-                    clearStatusField(BUSY);
-                    m_reiniting=true;
-                    ACS_LOG(LM_FULL_INFO,"CCommandLine::checkConnection()",(LM_NOTICE,"SOCKET_RECONNECTED")); //we do not want to filter this info so no logfilter.....
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-}
-
-bool CCommandLine::initializeConfiguration(const IRA::CString & config) throw (ComponentErrors::CDBAccessExImpl)
+void CCommandLine::initializeConfiguration(const CConfiguration::TBackendSetup& setup)
 {
     int i;
-    CConfiguration::TBackendSetup setup;
-    if (m_configuration->getSetupFromID(config,setup)) { // throw (ComponentErrors::CDBAccessExImpl)
-        m_sectionsNumber=setup.sections;
-        for (WORD k=0;k<MAX_BOARDS_NUMBER;k++) {
-            //m_defaultInput[k]=setup.inputPort[k];
-            m_sections[k]=-1;
-        }
-        m_defaultInputSize=setup.inputPorts; // this should be 1 or the number of installed boards
-        m_beams=setup.beams;
-        m_calSwitchingEnabled=setup.calSwitchEnabled;
-        for (i=0;i<m_sectionsNumber;i++) {
-            m_boards[i]=setup.section_boards[i];
-            m_sections[m_boards[i]]=i;
-            //m_input[i]=m_defaultInput[m_boards[i]];
-            m_polarization[i]=setup.polarizations[i];
-            //printf ("m_polarization = %d\n", m_polarization[i]);
-            m_ifNumber[i]=setup.ifs[i];
-            m_feedNumber[i]=setup.feed[i];
-            m_inputSection[i]=i; // input 0 belongs to section 0 and so on.....
-            m_attenuation[i]=setup.attenuation;
-            m_bandWidth[i]=setup.bandWidth;
-            m_bins[i]=setup.bins;
-        }
+    m_sectionsNumber=setup.sections;
+    for (WORD k=0;k<MAX_BOARDS_NUMBER;k++) {
+        //m_defaultInput[k]=setup.inputPort[k];
+        m_sections[k]=-1;
     }
-    else {
-        return false;
+    m_defaultInputSize=setup.inputPorts; // this should be 1 or the number of installed boards
+    m_beams=setup.beams;
+    m_calSwitchingEnabled=setup.calSwitchEnabled;
+    for (i=0;i<m_sectionsNumber;i++) {
+        m_boards[i]=setup.section_boards[i];
+        m_sections[m_boards[i]]=i;
+        //m_input[i]=m_defaultInput[m_boards[i]];
+        m_polarization[i]=setup.polarizations[i];
+        //printf ("m_polarization = %d\n", m_polarization[i]);
+        m_ifNumber[i]=setup.ifs[i];
+        m_feedNumber[i]=setup.feed[i];
+        m_inputSection[i]=i; // input 0 belongs to section 0 and so on.....
+        m_attenuation[i]=setup.attenuation;
+        m_bandWidth[i]=setup.bandWidth;
+        m_bins[i]=setup.bins;
     }
 
     // Common configurations.......
@@ -1857,17 +1188,5 @@ bool CCommandLine::initializeConfiguration(const IRA::CString & config) throw (C
         m_tsys[i]=0.0;
         m_KCratio[i]=1.0;
         m_tpiZero[i]=0.0;
-    }
-    return true;
-}
-
-void CCommandLine::setStatus(TLineStatus sta)
-{
-    m_status=sta;
-    if (m_status!=CNTD) {
-        setStatusField(CMDLINERROR);
-    }
-    else {
-        clearStatusField(CMDLINERROR);
     }
 }

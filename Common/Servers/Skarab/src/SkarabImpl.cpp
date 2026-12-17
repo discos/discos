@@ -179,16 +179,15 @@ void SkarabImpl::execute() throw (ACSErr::ACSbaseExImpl)
         _ADD_BACKTRACE(ComponentErrors::InitializationProblemExImpl,impl,ex,"SkarabImpl::execute()");
         throw impl;
     }
-    CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
-    ACS_LOG(LM_FULL_INFO,"SkarabImpl::execute()",(LM_INFO,"SOCKET_CONNECTING"));
     try {
-        ACS_LOG(LM_FULL_INFO,"SkarabImpl::execute()",(LM_INFO,"HARDWARE_INITIALIZATION"));
-        line->Init(&m_configuration);      // this could throw an ACS exception.....
-        //line->setTime(); // this could throw ACS exceptions....
+        CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
+        ACS_LOG(LM_FULL_INFO,"SkarabImpl::execute()",(LM_INFO,"SOCKET_CONNECTING"));
+        line->Init(&m_configuration);
     }
-    catch (ACSErr::ACSbaseExImpl& ex) {
+    catch (ACSErr::ACSbaseExImpl&) {
+        // Release the command lock before destroying its secure area.
         deleteAll();
-        throw ex;
+        throw;
     }
     //resume the threads
     //m_senderThread->resume();
@@ -232,7 +231,7 @@ void SkarabImpl::deleteAll()
         }
         if (m_controlThread!=NULL) {
             getContainerServices()->getThreadManager()->destroy(m_controlThread);
-            m_senderThread=NULL;
+            m_controlThread=NULL;
         }
         if (m_parser) {
             delete m_parser;
@@ -274,6 +273,9 @@ void SkarabImpl::disconnect()
     if (m_pointingRecorder) {
         m_senderThread->stopPointing();
         m_senderThread->suspend();
+        // An aborted scan may disconnect without calling terminate().
+        CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
+        line->finishPointing();
     }
     BulkDataSenderDefaultImpl::disconnect();
     m_pointingRecorder = false;
@@ -287,10 +289,17 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
     Backends::TSectionHeader chHeader[MAX_SECTION_NUMBER] = {};
     //DWORD tpi[MAX_SECTION_NUMBER];
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
+    try {
+        line->requireInitialized();
+    } catch (ComponentErrors::ComponentErrorsExImpl& ex) {
+        throw ex.getComponentErrorsEx();
+    } catch (BackendsErrors::BackendsErrorsExImpl& ex) {
+        throw ex.getBackendsErrorsEx();
+    }
     line->fillMainHeader(header);
-    if (m_pointingRecorder && (header.sections <= 0 || header.sections > MAX_SECTION_NUMBER)) {
+    if (header.sections <= 0 || header.sections > MAX_SECTION_NUMBER) {
         _EXCPT(BackendsErrors::TXErrorExImpl, impl, "SkarabImpl::sendHeader()");
-        impl.setDetails("Configure at least one valid SKARAB section before pointing");
+        impl.setDetails("Configure at least one valid SKARAB section before sending headers");
         throw impl.getBackendsErrorsEx();
     }
     line->fillChannelHeader(chHeader,MAX_SECTION_NUMBER);
@@ -423,6 +432,8 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
     }
 }
 
+// Command failures are logged in CCommandLine. Propagate their ACS traces
+// without logging them again at DEBUG on a reusable ORB thread.
 void SkarabImpl::terminate() throw (CORBA::SystemException, BackendsErrors::BackendsErrorsEx,
         ComponentErrors::ComponentErrorsEx)
 {
@@ -439,11 +450,9 @@ void SkarabImpl::terminate() throw (CORBA::SystemException, BackendsErrors::Back
         line->stopDataAcquisition();
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -462,11 +471,9 @@ void SkarabImpl::endSchedule() throw (CORBA::SystemException, BackendsErrors::Ba
         line->endSchedule();
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -506,11 +513,9 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
         expectedStartTime=line->resumeDataAcquisition(startTime);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -546,11 +551,9 @@ void SkarabImpl::sendStop() throw (CORBA::SystemException, BackendsErrors::Backe
         }
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -582,11 +585,9 @@ void SkarabImpl::sendStop() throw (CORBA::SystemException, BackendsErrors::Backe
         line->sendTargetFileName();
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -605,11 +606,9 @@ void SkarabImpl::setSection(CORBA::Long input,CORBA::Double freq,CORBA::Double b
         line->setConfiguration(input,freq,bw,feed,pol,sr,bins);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -638,11 +637,9 @@ ACS::doubleSeq *SkarabImpl::getRms() throw (CORBA::SystemException,
         line->getRms(rms);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -663,11 +660,9 @@ ACS::doubleSeq *SkarabImpl::getTpi() throw (CORBA::SystemException,
         line->getSample(tpi,false);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -692,11 +687,9 @@ ACS::doubleSeq * SkarabImpl::getZero () throw (CORBA::SystemException,
         //tpi[1]=0.0;
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -727,11 +720,9 @@ void SkarabImpl::enableChannels(const ACS::longSeq& enable) throw (CORBA::System
         line->setEnabled(enable);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -815,7 +806,13 @@ CORBA::Long SkarabImpl::getInputs(ACS::doubleSeq_out freq,ACS::doubleSeq_out ban
     ACS::longSeq pol;
     AUTO_TRACE("SkarabImpl::getInputs()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
-    //no need to take care of freeing allocated memory in case of exception because there are no except........
+    try {
+        line->requireInitialized();
+    } catch (ComponentErrors::ComponentErrorsExImpl& ex) {
+        throw ex.getComponentErrorsEx();
+    } catch (BackendsErrors::BackendsErrorsExImpl& ex) {
+        throw ex.getBackendsErrorsEx();
+    }
     freq=new ACS::doubleSeq;
     bandWidth=new ACS::doubleSeq;
     feed=new ACS::longSeq;
@@ -838,11 +835,9 @@ void SkarabImpl::activateNoiseCalibrationSwitching(CORBA::Long interleave) throw
         line->activateCalSwitching(interleave); // NOT YET AVAILABLE
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -861,11 +856,9 @@ void SkarabImpl::initialize(const char * configuration) throw (CORBA::SystemExce
         line->setup(configuration);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -884,11 +877,9 @@ void SkarabImpl::setIntegration(CORBA::Long Integration) throw (CORBA::SystemExc
         line->setIntegration(Integration);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getComponentErrorsEx();
     }
     catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
         throw ex.getBackendsErrorsEx();
     }
     catch (...) {
@@ -923,45 +914,29 @@ void SkarabImpl::setShift(CORBA::Long Shift) throw (CORBA::SystemException,Compo
 
 char* SkarabImpl::getConfiguration() throw (CORBA::SystemException)
 {
-    AUTO_TRACE("SkarabImpl::getIntegration()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
         return line->getConfiguration();
-    }
-    catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getComponentErrorsEx();
-    }
-    catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getBackendsErrorsEx();
-    }
-    catch (...) {
-        _EXCPT(ComponentErrors::UnexpectedExImpl,dummy,"SkarabImpl::getConfiguration()");
-        dummy.log(LM_DEBUG);
-        throw dummy.getComponentErrorsEx();
+    } catch (ACSErr::ACSbaseExImpl& ex) {
+        // The IDL of this getter does not declare user exceptions.
+        ex.log(LM_ERROR);
+        throw CORBA::TRANSIENT();
+    } catch (...) {
+        throw CORBA::UNKNOWN();
     }
 }
 
 char* SkarabImpl::getCommProtVersion() throw (CORBA::SystemException)
 {
-    AUTO_TRACE("SkarabImpl::getCommProtVersion()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
         return line->getCommProtVersion();
-    }
-    catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getComponentErrorsEx();
-    }
-    catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getBackendsErrorsEx();
-    }
-    catch (...) {
-        _EXCPT(ComponentErrors::UnexpectedExImpl,dummy,"SkarabImpl::getCommProtVersion()");
-        dummy.log(LM_DEBUG);
-        throw dummy.getComponentErrorsEx();
+    } catch (ACSErr::ACSbaseExImpl& ex) {
+        // The IDL of this getter does not declare user exceptions.
+        ex.log(LM_ERROR);
+        throw CORBA::TRANSIENT();
+    } catch (...) {
+        throw CORBA::UNKNOWN();
     }
 }
 
@@ -982,6 +957,12 @@ CORBA::Boolean SkarabImpl::command(const char *cmd,CORBA::String_out answer) thr
     catch (ACSErr::ACSbaseExImpl& ex) {
         ex.log(LM_ERROR); // the errors resulting from the execution are logged here as stated in the documentation of CommandInterpreter interface, while the parser errors are never logged.
         res=false;
+    }
+    catch (...) {
+        _EXCPT(ComponentErrors::UnexpectedExImpl, impl, "SkarabImpl::command()");
+        impl.log(LM_ERROR);
+        out = "Unexpected SKARAB command error";
+        res = false;
     }
     answer=CORBA::string_dup((const char *)out);
     return res;

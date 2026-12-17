@@ -19,7 +19,7 @@
 using namespace IRA;
 
 /**
- * This class is derived from template DevIO and it is used by the status property of the TotalPower
+ * This class is derived from template DevIO and it is used by the status property of the SKARAB
  * component. 
  * @author <a href=mailto:carlo.migoni@inaf.it>Carlo Migoni</a>,
  * Osservatorio Astronomico di Cagliari, Italia
@@ -32,7 +32,7 @@ public:
 	 * Constructor
 	 * @param Link pointer to a SecureArea that proctects a the command line socket. This object must be already initialized and configured.
 	*/
-	DevIOStatus(CSecureArea<CCommandLine>* Link) :  m_pLink(Link)
+	DevIOStatus(CSecureArea<CCommandLine>* Link) :  m_pLink(Link), m_val(0)
 	{		
 		AUTO_TRACE("DevIOStatus::DevIOStatus()");		
 	}
@@ -66,7 +66,7 @@ public:
 		try {
 			DWORD ptrn;
 			line->getBackendStatus(ptrn);
-			//m_val=(ACS::pattern)ptrn;
+			m_val = static_cast<ACS::pattern>(ptrn);
 		}
 		catch (ACSErr::ACSbaseExImpl& E) {
 			_ADD_BACKTRACE(ComponentErrors::PropertyErrorExImpl,dummy,E,"DevIOStatus::read()");
