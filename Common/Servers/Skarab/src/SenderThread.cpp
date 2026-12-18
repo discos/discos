@@ -214,28 +214,51 @@ void CSenderThread::preparePointing(const Backends::TMainHeader& header, const B
 	if (header.sections <= 0 || header.sections > MAX_SECTION_NUMBER) {
 		throw std::runtime_error("Configure at least one SKARAB section before pointing");
 	}
-	m_pointingFeed = sections[0].feed;
-	m_pointingIFs.clear();
-	for (long section = 0; section < header.sections; ++section) {
-		if (sections[section].feed != m_pointingFeed) {
-			throw std::runtime_error("SKARAB pointing requires a single feed");
+
+	// Match the frontend default. If an explicit selection excludes feed 0,
+	// use the first selected feed, preserving the order of its sections.
+	long feed = sections[0].feed;
+	for (long i = 0; i < header.sections; ++i) {
+		if (sections[i].feed == 0) {
+			feed = 0;
+			break;
 		}
-		if (sections[section].inputs < 1 || sections[section].inputs > 2) {
+	}
+
+	// Only the CalibrationTool stream is reduced. Keep its header and the
+	// IF list used by pollPointing in exactly the same order.
+	Backends::TMainHeader pointing = header;
+	pointing.beams = 1;
+	pointing.sections = 0;
+	Backends::TSectionHeader selected[MAX_SECTION_NUMBER];
+	std::vector<long> ifs;
+	for (long i = 0; i < header.sections; ++i) {
+		const Backends::TSectionHeader& section = sections[i];
+		if (section.feed != feed) continue;
+		if (section.inputs < 1 || section.inputs > 2) {
 			throw std::runtime_error("Invalid input count in the SKARAB section header");
 		}
-		for (long input = 0; input < sections[section].inputs; ++input) {
-			const long ifIndex = sections[section].IF[input];
+		for (long input = 0; input < section.inputs; ++input) {
+			const long ifIndex = section.IF[input];
 			if (ifIndex < 0 || ifIndex >= 2) {
 				throw std::runtime_error("Invalid IF in the SKARAB section header");
 			}
-			m_pointingIFs.push_back(ifIndex);
+			ifs.push_back(ifIndex);
 		}
+		selected[pointing.sections] = section;
+		selected[pointing.sections].id = pointing.sections;
+		++pointing.sections;
 	}
-	std::vector<char> pointingHeader(sizeof(header) + header.sections * sizeof(*sections));
-	memcpy(pointingHeader.data(), &header, sizeof(header));
-	memcpy(pointingHeader.data() + sizeof(header), sections, header.sections * sizeof(*sections));
+	const size_t sectionBytes = pointing.sections * sizeof(*selected);
+	std::vector<char> pointingHeader(sizeof(pointing) + sectionBytes);
+	memcpy(pointingHeader.data(), &pointing, sizeof(pointing));
+	memcpy(pointingHeader.data() + sizeof(pointing), selected, sectionBytes);
 
 	m_sender->getSender()->startSend(FLOW_NUMBER, pointingHeader.data(), pointingHeader.size());
+	m_pointingFeed = feed;
+	m_pointingIFs.swap(ifs);
+	ACS_LOG(LM_FULL_INFO, "CSenderThread::preparePointing()",
+	        (LM_NOTICE, "SKARAB_POINTING_FEED feed=%ld sections=%ld", feed, static_cast<long>(pointing.sections)));
 }
 
 void CSenderThread::startPointing(ACS::Time startTime)
