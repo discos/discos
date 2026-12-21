@@ -19,8 +19,7 @@
 using namespace IRA;
 
 /**
- * This class is derived from template DevIO and it is used by the sectionsNumber property  of the TotalPower
- * component. 
+ * Number of logical SKARAB sections. Full Stokes combines two ADC inputs per section.
  * @author <a href=mailto:carlo.migoni@inaf.it>Carlo Migoni</a>,
  * Osservatorio Astronomico di Cagliari, Italia
 */
@@ -64,9 +63,7 @@ public:
 		// get the CommandLine .......
 		CSecAreaResourceWrapper<CCommandLine> line=m_pLink->Get();
 		try {
-			long val;
-			line->getInputsNumber(val);
-			m_val=(CORBA::Long)val;
+			m_val=static_cast<CORBA::Long>(line->sectionNumber());
 		}
 		catch (ACSErr::ACSbaseExImpl& E) {
 			_ADD_BACKTRACE(ComponentErrors::PropertyErrorExImpl,dummy,E,"DevIOSectionsNumber::read()");

@@ -3,20 +3,19 @@
 #include <LogFilter.h>
 #include "CommandLine.h"
 #include <Definitions.h>
-#include <limits>
+#include <algorithm>
 #include <cstdlib>
+#include <cmath>
+#include <cctype>
 
 _IRA_LOGFILTER_IMPORT;
 
 CCommandLine::CCommandLine(ContainerServices *service) : m_services(service)
 {
     m_configuration = NULL;
-    m_backendStatus = 0;
-    setStatusField(CMDLINERROR);
     m_sectionsNumber = m_inputsNumber = m_beams = 0;
     m_stokes = m_SkarabInitialized = m_calSwitchingEnabled = false;
     m_TsysRange_freq = m_TsysRange_bw = 0.0;
-    m_freq = m_startFreq = 0.0;
     m_sampleSize = SAMPLESIZE;
 }
 
@@ -79,36 +78,49 @@ void CCommandLine::stopSubscan()
 void CCommandLine::stopDataAcquisition()
 {
     stopSubscan();
-    clearStatusField(BUSY);
-    clearStatusField(SUSPEND);
-    clearStatusField(SAMPLING);
+    m_state.transfer = Transfer::Idle;
     ACS_LOG(LM_FULL_INFO,"CCommandLine::stopDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_STOPPED"));
 }
 
 void CCommandLine::setPointingSampling(bool sampling)
 {
-    if (sampling) {
-        clearStatusField(SUSPEND);
-        setStatusField(SAMPLING);
+    if (m_state.transferring())
+        m_state.transfer = sampling ? Transfer::Sampling : Transfer::Suspended;
+}
+
+void CCommandLine::requireIdleTransfer() const
+{
+    if (m_state.transferring()) {
+        _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::requireIdleTransfer()");
     }
-    else {
-        clearStatusField(SAMPLING);
-        setStatusField(SUSPEND);
+}
+
+void CCommandLine::requireSuspended() const
+{
+    if (m_state.transfer != Transfer::Suspended) {
+        _EXCPT(ComponentErrors::NotAllowedExImpl, impl, "CCommandLine::requireSuspended()");
+        impl.setReason("Prepare a suspended SKARAB transfer before starting a subscan");
+        throw impl;
     }
 }
 
 void CCommandLine::finishPointing()
 {
-    clearStatusField(BUSY);
-    clearStatusField(SUSPEND);
-    clearStatusField(SAMPLING);
+    m_state.transfer = Transfer::Idle;
 }
 
 void CCommandLine::endSchedule()
 {
-    sendBackendCommand(Command::endSchedule());
-    m_receiverActive = false;
-    finishPointing();
+    try {
+        sendBackendCommand(Command::endSchedule());
+    } catch (...) {
+        // The frontend may already have cleared its feeds while draining the merger.
+        if (m_state.enabledSession) m_state.selectionUnknown = true;
+        throw;
+    }
+    m_state.ended();
+    m_stopConfirmed = true;
+    if (m_SkarabInitialized) selectInputs({7, 7});
     ACS_LOG(LM_FULL_INFO,"CCommandLine::endSchedule()",(LM_NOTICE,"SKARAB_SCHEDULE_ENDED"));
 }
 
@@ -133,59 +145,36 @@ void CCommandLine::stopDataAcquisitionForced() throw (BackendsErrors::Connection
 }
 
 
-void CCommandLine::startDataAcquisition() throw (BackendsErrors::BackendBusyExImpl,BackendsErrors::ConnectionExImpl,
-        BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl)
+void CCommandLine::startDataAcquisition()
 {
-    AUTO_TRACE("CCommandLine::startDataAcquisition()");
-    m_stopConfirmed = false;
+    requireIdleTransfer();
+    // A prepared header alone does not require a remote stop.
+    m_stopConfirmed = true;
+    m_state.transfer = Transfer::Suspended;
     ACS_LOG(LM_FULL_INFO,"CCommandLine::startDataAcquisition()",(LM_NOTICE,"SKARAB_TRANSFER_PREPARED"));
-    setStatusField(CCommandLine::BUSY); // sets the component status to busy
-    setStatusField(CCommandLine::SUSPEND); // sets the component status to transfer job suspended......
 }
 
 ACS::Time CCommandLine::resumeDataAcquisition(const ACS::Time& startT)
 {
-    TIMEVALUE now;
-    TIMEVALUE epoch;
-    long waitSec,waitMicro;
-    DDWORD diff;
-    ACS::Time expectedTime;
-    AUTO_TRACE("CCommandLine::resumeDataAcquisition()");
-    /*if ( !(m_backendStatus & (1 << SUSPEND)) || !getIsBusy()) {
-        _EXCPT(ComponentErrors::NotAllowedExImpl,impl,"CCommandLine::resumeDataAcquisition()");
-        impl.setReason("transfer job cannot be resumed in present configuration");
-        throw impl;
-    }*/
-    // check that the backend latency in preparing the data transfer is respected......
-    if (startT==0) { // immediate start
-        IRA::CIRATools::getTime(epoch); //...so take the present time
-    }
-    else {
-        epoch.value(startT);
-        IRA::CIRATools::getTime(now);
-        if (startT<=now.value().value) {
-            ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_WARNING,"START_TIME_ALREADY_ELAPSED"));
-        }
-    }
-    diff=IRA::CIRATools::timeDifference(epoch,m_acquisitionStartEpoch);
-    if (diff<m_configuration->getDataLatency()) { //wait until the latency time is elapsed......
-        double waitTime;
-        waitMicro=m_configuration->getDataLatency()-diff;
-        waitTime=((double)waitMicro/1000000.0);
-        waitSec=(long)waitTime;
-        waitMicro%=1000000;
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_WARNING,"BACKEND_LATENCY_NOT_MATCHED,WAITING %3.2lf sec",waitTime));
-        IRA::CIRATools::Wait(waitSec,waitMicro);
-        expectedTime=m_acquisitionStartEpoch.value().value+m_configuration->getDataLatency()*10;
-    }
-    else {
-        expectedTime=epoch.value().value;
-    }
+    requireSuspended();
     requireInitialized();
+    // External receiver startup is acknowledged by set-enable. No BulkData
+    // latency epoch is supplied for this NO_DATA transfer.
+    const ACS::Time expectedTime = startT ? startT : IRA::CIRATools::getACSTime();
+    if (!m_stopConfirmed) {
+        _EXCPT(ComponentErrors::NotAllowedExImpl, impl, "CCommandLine::resumeDataAcquisition()");
+        impl.setReason("Previous start outcome unknown. Stop the transfer before resuming");
+        throw impl;
+    }
     m_stopConfirmed = false; // A lost start reply still requires a stop.
-    sendBackendCommand(Command::start());
-    clearStatusField(SUSPEND);
-    setStatusField(SAMPLING);
+    try {
+        sendBackendCommand(Command::start());
+    } catch (...) {
+        // A complete rejection is distinct from a lost acknowledgement.
+        m_stopConfirmed = m_channel.connected();
+        throw;
+    }
+    m_state.transfer = Transfer::Sampling;
     ACS_LOG(LM_FULL_INFO,"CCommandLine::resumeDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_RESUMED"));
     return expectedTime;
 }
@@ -194,51 +183,107 @@ void CCommandLine::suspendDataAcquisition()
 {
     AUTO_TRACE("CCommandLine::suspendDataAcquisition()");
     stopSubscan();
-    setStatusField(SUSPEND);
-    clearStatusField(SAMPLING);
+    if (m_state.transferring()) m_state.transfer = Transfer::Suspended;
     ACS_LOG(LM_FULL_INFO,"CCommandLine::suspendDataAcquisition()",(LM_NOTICE,"TRANSFER_JOB_SUSPENDED"));
+}
+
+// Take one snapshot per setup. Sampling and FITS headers use the local cache.
+// A receiver can expose fewer TotalPower inputs than the SKARAB catalog.
+void CCommandLine::loadAttenuations()
+{
+    long matched = 0;
+    try {
+        ACS::doubleSeq_var freq, bandwidth;
+        ACS::longSeq_var feeds, ifs;
+        const long count = m_totalPower->getInputs(freq.out(), bandwidth.out(), feeds.out(), ifs.out());
+        ACS::ROdoubleSeq_var property = m_totalPower->attenuation();
+        if (count > 0 && !CORBA::is_nil(property.in())) {
+            ACSErr::Completion_var completion;
+            ACS::doubleSeq_var levels = property->get_sync(completion.out());
+            ACSErr::CompletionImpl result(completion.in());
+            if (result.isErrorFree() && levels->length() == static_cast<unsigned long>(count)) {
+                for (long i = 0; i < m_configuredInputs; ++i) {
+                    const long channel = SkarabControl::totalPowerInput(count, feeds.in(), ifs.in(),
+                                                                       m_feedNumber[i], m_ifNumber[i]);
+                    if (channel >= 0 && levels[channel] >= MIN_ATTENUATION && levels[channel] <= MAX_ATTENUATION) {
+                        m_attenuation[attenuationIndex(i)] = levels[channel];
+                        ++matched;
+                    }
+                }
+            }
+        }
+    } catch (CORBA::Exception& ex) {
+        ACS_LOG(LM_FULL_INFO, "CCommandLine::loadAttenuations()",
+                (LM_WARNING, "SKARAB_TP_READ_FAILED exception=%s", ex._name()));
+    }
+    if (matched < m_configuredInputs) {
+        ACS_LOG(LM_FULL_INFO, "CCommandLine::loadAttenuations()",
+                (LM_WARNING, "SKARAB_ATTENUATION_CDB_FALLBACK matched=%ld configured=%ld",
+                 matched, m_configuredInputs));
+    }
 }
 
 void CCommandLine::setAttenuation(const long&inputId, const double& attenuation)
 {
     AUTO_TRACE("CCommandLine::setAttenuation()");
-    if (inputId < 0 || inputId >= MAX_SECTION_NUMBER) {
+    requireInitialized();
+    if (inputId < 0 || inputId >= m_inputsNumber) {
         _EXCPT(ComponentErrors::ValidationErrorExImpl,impl,"CCommandLine::setAttenuation()");
         impl.setReason("the input identifier is out of range");
         throw impl;
     }
-    if (attenuation>=0) { // // the user ask for a new value
-        if  (attenuation<MIN_ATTENUATION) {
-            _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setAttenuation()");
-            impl.setValueName("attenuation");
-            impl.setValueLimit(MIN_ATTENUATION);
-            throw impl;
-        }
-        else if (attenuation>MAX_ATTENUATION) {
-            _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setAttenuation()");
-            impl.setValueName("attenuation");
-            impl.setValueLimit(MAX_ATTENUATION);
-            throw impl;
-        }
-        try {
-            m_totalPower->setAttenuation(inputId, attenuation);
-        } catch (ComponentErrors::ComponentErrorsEx& ex) {
-            _ADD_BACKTRACE(ComponentErrors::OperationErrorExImpl, impl, ex, "CCommandLine::setAttenuation()");
-            impl.setReason("TotalPower rejected the SKARAB attenuation");
-            throw impl;
-        } catch (BackendsErrors::BackendsErrorsEx& ex) {
-            _ADD_BACKTRACE(ComponentErrors::OperationErrorExImpl, impl, ex, "CCommandLine::setAttenuation()");
-            impl.setReason("TotalPower rejected the SKARAB attenuation");
-            throw impl;
-        } catch (CORBA::SystemException& ex) {
-            _EXCPT(ComponentErrors::CORBAProblemExImpl, impl, "CCommandLine::setAttenuation()");
-            impl.setName(ex._name());
-            impl.setMinor(ex.minor());
-            throw impl;
-        }
-        m_attenuation[inputId] = attenuation;
-        ACS_LOG(LM_FULL_INFO,"CCommandLine::setAttenuation()",(LM_NOTICE,"TOTALPOWER_ATTENUATION INPUT=%ld,ATTENUATION=%lf",inputId,attenuation));
+    if (!std::isfinite(attenuation)) {
+        _EXCPT(ComponentErrors::ValidationErrorExImpl, impl, "CCommandLine::setAttenuation()");
+        impl.setReason("attenuation must be finite");
+        throw impl;
     }
+    if (attenuation < 0) return; // Keep the previous value.
+    requireIdleTransfer();
+    if (attenuation < MIN_ATTENUATION || attenuation > MAX_ATTENUATION) {
+        _EXCPT(ComponentErrors::ValueOutofRangeExImpl, impl, "CCommandLine::setAttenuation()");
+        impl.setValueName("attenuation");
+        impl.setValueLimit(attenuation < MIN_ATTENUATION ? MIN_ATTENUATION : MAX_ATTENUATION);
+        throw impl;
+    }
+    const long feed = m_feedNumber[inputId];
+    const long ifNumber = m_ifNumber[inputId];
+    // The TotalPower protocol encodes attenuation as integer dB.
+    const double applied = std::trunc(attenuation);
+    long channel = -1;
+    try {
+        ACS::doubleSeq_var freq, bandwidth;
+        ACS::longSeq_var feeds, ifs;
+        const long count = m_totalPower->getInputs(freq.out(), bandwidth.out(), feeds.out(), ifs.out());
+        channel = SkarabControl::totalPowerInput(count, feeds.in(), ifs.in(), feed, ifNumber);
+        if (channel < 0) {
+            ACS_LOG(LM_FULL_INFO, "CCommandLine::setAttenuation()",
+                    (LM_ERROR, "SKARAB_INVALID_TP_MAPPING input=%ld feed=%ld IF=%ld",
+                     inputId, feed, ifNumber));
+            _EXCPT(ComponentErrors::ValidationErrorExImpl, impl, "CCommandLine::setAttenuation()");
+            impl.setReason("Missing or ambiguous TotalPower input for SKARAB feed and IF");
+            throw impl;
+        }
+        m_totalPower->setAttenuation(channel, applied);
+    } catch (ComponentErrors::ComponentErrorsEx& ex) {
+        _ADD_BACKTRACE(ComponentErrors::OperationErrorExImpl, impl, ex, "CCommandLine::setAttenuation()");
+        impl.setReason(channel < 0 ? "Could not read the TotalPower input mapping" :
+                                    "TotalPower rejected the SKARAB attenuation");
+        throw impl;
+    } catch (BackendsErrors::BackendsErrorsEx& ex) {
+        _ADD_BACKTRACE(ComponentErrors::OperationErrorExImpl, impl, ex, "CCommandLine::setAttenuation()");
+        impl.setReason(channel < 0 ? "Could not read the TotalPower input mapping" :
+                                    "TotalPower rejected the SKARAB attenuation");
+        throw impl;
+    } catch (CORBA::SystemException& ex) {
+        _EXCPT(ComponentErrors::CORBAProblemExImpl, impl, "CCommandLine::setAttenuation()");
+        impl.setName(ex._name());
+        impl.setMinor(ex.minor());
+        throw impl;
+    }
+    m_attenuation[attenuationIndex(inputId)] = applied;
+    ACS_LOG(LM_FULL_INFO, "CCommandLine::setAttenuation()",
+            (LM_NOTICE, "TOTALPOWER_ATTENUATION input=%ld feed=%ld IF=%ld channel=%ld requested=%lf dB=%lf",
+             inputId, feed, ifNumber, channel, attenuation, applied));
 }
 
 void CCommandLine::setTsysRange(const double& freq, const double& bw) throw            (BackendsErrors::BackendBusyExImpl,ComponentErrors::ValidationErrorExImpl,ComponentErrors::ValueOutofRangeExImpl,BackendsErrors::NakExImpl,
@@ -263,6 +308,7 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
         impl.setReason("the section identifier is out of range");
         throw impl;
     }
+    const long first = firstInput(inputId);
     if (bw>=0) { // the user ask for a new value
         if (bw<MIN_BAND_WIDTH)  {
             _EXCPT(ComponentErrors::ValueOutofRangeExImpl,impl,"CCommandLine::setConfiguration()");
@@ -279,7 +325,7 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
         newBW=bw;
     }
     else { // else keep the present value
-        newBW=m_bandWidth[inputId];
+        newBW=m_bandWidth[first];
     }
     if (sr>=0) {// the user ask for a new value
         if ((sr > MAX_SAMPLE_RATE) || (sr != 2*newBW)) {
@@ -305,7 +351,7 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
         }
     }
     else
-        newFreq = m_frequency[inputId];
+        newFreq = m_frequency[first];
 
     if (feed >= 0) { // the user ask for a new value
         if (feed != 0) { // BUT for the moment is it possible to use ONLY feed 0
@@ -316,7 +362,7 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
         newFeed = feed;
     }
     else
-        newFeed = m_feedNumber[inputId];
+        newFeed = m_feedNumber[first];
 
     if (pol >= 0) { // the user ask for a new value
         if ((pol == 0) || (pol == 1)) { // LCP or RCP
@@ -360,14 +406,14 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
     }
     for (long j = 0; j < m_sectionsNumber; ++j) m_sampleRate[j] = newSR;
     m_commonSampleRate = newSR;
-    const long first = m_stokes ? 2 * inputId : inputId;
     m_frequency[first] = newFreq;
     m_bandWidth[first] = newBW;
     if (m_stokes) {
         m_frequency[first + 1] = newFreq;
         m_bandWidth[first + 1] = newBW;
+        m_feedNumber[first + 1] = newFeed;
     }
-    m_feedNumber[inputId] = newFeed;
+    m_feedNumber[first] = newFeed;
     m_bins[inputId] = newBins;
     m_polarization[inputId] = static_cast<Backends::TPolarization>(newPol);
     ACS_LOG(LM_FULL_INFO, "CCommandLine::setConfiguration()",
@@ -534,27 +580,6 @@ void CCommandLine::getRms(ACS::doubleSeq& rms)
     for (long j = 0; j < m_inputsNumber; ++j) rms[j] = reply.samples[j];
 }
 
-void CCommandLine::setDefaultConfiguration(const IRA::CString & config) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-        ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ReplyNotValidExImpl,BackendsErrors::BackendFailExImpl)
-{
-    AUTO_TRACE("CCommandLine::setDefaultConfiguration()");
-    if (config.Compare("SKARAB_1")==0 || config.Compare("SKARAB_3")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0 || config.Compare("SKARAB_7")==0 || config.Compare("SKARAB_8")==0 || 
-            config.Compare("SKARAB_9")==0 || config.Compare("SKARAB_10")==0 || config.Compare("SKARAB_12")==0 || config.Compare("SKARAB_14")==0 || config.Compare("SKARAB_16")==0 || config.Compare("SKARAB_18")==0
-	    || config.Compare("SKARAB_20")==0 || config.Compare("SKARAB_22")==0 || config.Compare("SKARAB_24")==0 || config.Compare("SKARAB_26")==0 || config.Compare("SKARAB_28")==0 || config.Compare("SKARAB_30")==0
-        || config.Compare("SKARAB_32")==0 || config.Compare("SKARAB_34")==0) {
-        m_inputsNumber=m_sectionsNumber;
-        m_stokes=false;
-    }
-    if (config.Compare("SKARAB_2")==0 || config.Compare("SKARAB_4")==0 || config.Compare("SKARAB_11")==0 || config.Compare("SKARAB_5")==0 || config.Compare("SKARAB_6")==0
-            || config.Compare("SKARAB_7")==0 || config.Compare("SKARAB_8")==0 || config.Compare("SKARAB_9")==0 || config.Compare("SKARAB_11")==0 || config.Compare("SKARAB_13")==0
-	    || config.Compare("SKARAB_15")==0 || config.Compare("SKARAB_17")==0 || config.Compare("SKARAB_19")==0 || config.Compare("SKARAB_21")==0 || config.Compare("SKARAB_23")==0
-	    || config.Compare("SKARAB_25")==0 || config.Compare("SKARAB_27")==0 || config.Compare("SKARAB_29")==0 || config.Compare("SKARAB_31")==0 || config.Compare("SKARAB_33")==0) {
-        m_inputsNumber=m_sectionsNumber;
-        m_sectionsNumber=m_sectionsNumber/2;
-        m_stokes=true;
-    }
-}
-
 void CCommandLine::setTargetFileName(const char *conf)
 {
     m_targetFileName = (const char*)conf;
@@ -570,8 +595,24 @@ void CCommandLine::setup(const char *conf)
 {
     checkIdle();
     CConfiguration::TBackendSetup setup;
-    if (!conf || !*conf || !m_configuration->getSetupFromID(conf, setup) || setup.sections <= 0) {
+    bool stokes = false;
+    if (!conf || !SkarabControl::standardLayout(conf, stokes) ||
+        !m_configuration->getSetupFromID(conf, setup) ||
+        setup.sections <= 0 || setup.sections > MAX_SECTION_NUMBER || setup.sections % 2) {
         _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
+    }
+
+    // A board always contributes a pair of ADC inputs, also in Full Stokes.
+    // Reject incompatible metadata before the first hardware command.
+    for (long i = 0; i < setup.sections; ++i) {
+        const auto expected = stokes ? Backends::BKND_FULL_STOKES :
+                              (i % 2 ? Backends::BKND_RCP : Backends::BKND_LCP);
+        if (setup.feed[i] != i / 2 || setup.ifs[i] != i % 2 ||
+            setup.polarizations[i] != expected) {
+            ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",
+                    (LM_ERROR,"SKARAB_INVALID_CDB_LAYOUT configuration=%s input=%ld",conf,i));
+            _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
+        }
     }
 
     ACSErr::Completion_var completion;
@@ -594,8 +635,12 @@ void CCommandLine::setup(const char *conf)
         impl.setMinor(ex.minor());
         throw impl;
     }
-    const std::string receiver(m_receiver.in() ? m_receiver.in() : "");
-    if (receiver.empty()) {
+    std::string receiver(m_receiver.in() ? m_receiver.in() : "");
+    for (char& c : receiver) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    double start, sampleRate;
+    if (receiver.empty() || !SkarabControl::spectralWindow(receiver, setup.bandWidth, start, sampleRate)) {
+        ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",
+                (LM_ERROR,"SKARAB_UNKNOWN_IF configuration=%s receiver=%s",conf,receiver.c_str()));
         _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
     }
 
@@ -611,19 +656,13 @@ void CCommandLine::setup(const char *conf)
     }
 
     m_recstr = receiver.c_str();
-    m_freq = 0.0;
-    if (receiver == "CHC" || receiver == "CCC" || receiver == "KKC") {
-        m_freq = 1.0;
-        m_startFreq = receiver == "KKC" ? 1000.0 : 450.0;
-    }
-    initializeConfiguration(setup);
-    setDefaultConfiguration(conf);
-    if (m_sectionsNumber <= 0 || m_inputsNumber <= 0) {
-        invalidateConfiguration();
-        _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::setup()");
-    }
-    m_configuredInputs = m_inputsNumber;
+    initializeConfiguration(setup, start, sampleRate);
+    m_stokes = stokes;
+    m_configuredInputs = setup.sections;
+    loadAttenuations();
+    selectInputs({7, 7});
     m_activeSetup = conf;
+    m_state.dataError = false;
     m_SkarabInitialized = true;
     ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",
             (LM_NOTICE,"SKARAB_INITIALIZED configuration=%s receiver=%s inputs=%ld sections=%ld",
@@ -632,8 +671,8 @@ void CCommandLine::setup(const char *conf)
 
 void CCommandLine::checkTime()
 {
-    ACS::Time time;
-    getTime(time);
+    // Do not hold the secure area for the long FPGA programming timeout.
+    refreshStatus(true, 1000000UL);
 }
 
 void CCommandLine::setTime()  throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
@@ -706,36 +745,53 @@ void CCommandLine::activateCalSwitching(const long& interleave)
 
 void CCommandLine::setEnabled(const ACS::longSeq& en)
 {
-    requireInitialized();
-    if (m_backendStatus & (1 << BUSY)) {
-        _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::setEnabled()");
-    }
+    requireInitialized(true);
+    requireIdleTransfer();
     if (en.length() != 2) {
         _EXCPT(ComponentErrors::ValidationErrorExImpl, impl, "CCommandLine::setEnabled()");
         impl.setReason("enable expects two feed identifiers");
         throw impl;
     }
-    const bool kkg = m_recstr.Compare("KKG") == 0;
-    const bool all = kkg && en[0] == 7 && en[1] == 7;
-    const long maxFeed = kkg ? 6 : 0;
-    const long inputs = all ? 14 : (en[0] == en[1] ? 2 : 4);
-    if (inputs > m_configuredInputs || (!all &&
-        (en[0] < 0 || en[0] > maxFeed || en[1] < 0 || en[1] > maxFeed))) {
+    const SkarabControl::FeedSelection selection{en[0], en[1]};
+    if (!selection.valid(m_configuredInputs, m_recstr.Compare("KKG") == 0)) {
         _EXCPT(ComponentErrors::ValueOutofRangeExImpl, impl, "CCommandLine::setEnabled()");
         impl.setValueName("feed");
         throw impl;
     }
 
-    sendBackendCommand(Command::setEnable(en[0], en[1]));
-    m_receiverActive = true;
+    try {
+        sendBackendCommand(Command::setEnable(en[0], en[1]));
+    } catch (...) {
+        // A failed receiver startup may have torn down the previous selection.
+        // A subsequent successful enable or end-schedule establishes the mapping.
+        if (m_state.enabledSession || !m_channel.connected()) m_state.selectionUnknown = true;
+        throw;
+    }
+    m_state.enabled();
+    selectInputs(selection);
+    ACS_LOG(LM_FULL_INFO,"CCommandLine::setEnabled()",
+            (LM_NOTICE,"SKARAB_FEEDS_ENABLED first=%ld second=%ld inputs=%ld",
+             static_cast<long>(en[0]),static_cast<long>(en[1]),m_inputsNumber));
+}
+
+void CCommandLine::selectInputs(SkarabControl::FeedSelection selection)
+{
+    const long inputs = selection.inputs(m_configuredInputs);
     m_inputsNumber = inputs;
     m_sectionsNumber = m_stokes ? inputs / 2 : inputs;
     m_beams = inputs / 2;
     for (long i = 0; i < inputs; ++i) {
-        m_feedNumber[i] = all ? i / 2 : en[i / 2];
+        // set-enable preserves the requested order, IF0 then IF1 per feed.
+        // end-schedule and 7,7 restore all boards in ascending order.
+        const long feed = selection.feed(i);
+        if (m_feedNumber[i] != feed) {
+            m_tsys[i] = m_tpiZero[i] = 0.0;
+            m_KCratio[i] = 1.0;
+        }
+        m_feedNumber[i] = feed;
+        m_ifNumber[i] = i % 2;
+        m_inputSection[i] = selection.section(i, m_stokes);
     }
-    ACS_LOG(LM_FULL_INFO,"CCommandLine::setEnabled()",
-            (LM_NOTICE,"SKARAB_FEEDS_ENABLED inputs=%ld",m_inputsNumber));
 }
 
 void CCommandLine::setIntegration(const long& integration)
@@ -750,9 +806,7 @@ void CCommandLine::setIntegration(const long& integration)
         throw impl;
     }
     requireInitialized();
-    if (m_backendStatus & (1 << BUSY)) {
-        _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::setIntegration()");
-    }
+    requireIdleTransfer();
     sendBackendCommand(Command::setIntegration(integration));
     m_integration = integration;
     ACS_LOG(LM_FULL_INFO,"CCommandLine::setIntegration()",(LM_NOTICE,"SKARAB_INTEGRATION_MS=%ld",m_integration));
@@ -764,18 +818,14 @@ void CCommandLine::getAttenuation(ACS::doubleSeq& att) throw (ComponentErrors::S
     AUTO_TRACE("CCommandLine::getAttenuation()");
     att.length(m_inputsNumber);
     for (int i=0;i<m_inputsNumber;i++) {
-        att[i]=m_attenuation[i];
+        att[i]=m_attenuation[attenuationIndex(i)];
     }
 }
 
 void CCommandLine::getAttenuationAttr(ACS::doubleSeq& att) throw (ComponentErrors::SocketErrorExImpl,
         ComponentErrors::TimeoutExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ConnectionExImpl)
 {
-    AUTO_TRACE("CCommandLine::getAttenuation()");
-    att.length(m_sectionsNumber);
-    for (int i=0;i<m_sectionsNumber;i++) {
-        att[i]=m_attenuation[i];
-    }
+    getAttenuation(att);
 }
 
 void CCommandLine::getFrequency(ACS::doubleSeq& freq) const
@@ -790,24 +840,48 @@ void CCommandLine::getFrequencyAttr(ACS::doubleSeq& freq) const
 {
     freq.length(m_sectionsNumber);
     for (int i=0;i<m_sectionsNumber;i++) {
-        freq[i]=m_frequency[i];
+        freq[i]=m_frequency[firstInput(i)];
     }
 }
 
 void CCommandLine::getBackendStatus(DWORD& status)
 {
-    const auto reply = sendBackendCommand(Command::status());
-    m_receiverActive = reply.acquiring;
+    refreshStatus(m_verifySetup);
+    status = m_state.pattern();
+}
+
+void CCommandLine::refreshStatus(bool verify, unsigned long limitUs)
+{
+    const ACS::Time before = IRA::CIRATools::getACSTime();
+    const auto reply = sendBackendCommand(Command::status(), limitUs);
+    const ACS::Time after = IRA::CIRATools::getACSTime();
+    const bool clockError = m_state.clockError;
+    m_state.observeClock(before, toAcsTime(reply), after, m_configuration->getTimeTollerance());
+    if (m_state.clockError && !clockError) {
+        _IRA_LOGFILTER_LOG(LM_WARNING, "CCommandLine::refreshStatus()", "SKARAB_CLOCK_NOT_SYNCHRONIZED");
+    }
     const std::string& state = reply.fields[1];
-    if (state == "parked" || state == "configuration-required" || state == "unconfigured") {
+    if (state != m_frontendState || reply.acquiring != m_state.acquiring) {
+        ACS_LOG(LM_FULL_INFO, "CCommandLine::refreshStatus()",
+                (LM_INFO, "SKARAB_FRONTEND state=%s acquiring=%d", state.c_str(), int(reply.acquiring)));
+        m_frontendState = state;
+    }
+    if (!m_state.observeFrontend(state, reply.acquiring)) {
         invalidateConfiguration();
     }
-    // The remote receiver can be active independently of our BulkData job.
-    status = m_backendStatus;
-    if (m_receiverActive) status |= (1 << BUSY);
-    if (state == "error") {
-        status |= (1 << DATALINERROR);
-        _IRA_LOGFILTER_LOG(LM_ERROR, "CCommandLine::getBackendStatus()", "SKARAB_REPORTED_ERROR");
+    if (m_state.dataError) {
+        _IRA_LOGFILTER_LOG(LM_ERROR, "CCommandLine::refreshStatus()", "SKARAB_REPORTED_ERROR");
+    }
+    if (verify && m_SkarabInitialized) {
+        m_verifySetup = true;
+        const auto config = sendBackendCommand(Command::getConfiguration(), limitUs);
+        if (config.fields[0] != m_activeSetup || m_state.dataError) {
+            ACS_LOG(LM_FULL_INFO, "CCommandLine::refreshStatus()",
+                    (LM_ERROR, "SKARAB_CONFIGURATION_INVALID expected=%s reported=%s state=%s",
+                     m_activeSetup.c_str(), config.fields[0].c_str(), state.c_str()));
+            invalidateConfiguration();
+        }
+        m_verifySetup = false;
     }
 }
 
@@ -833,10 +907,7 @@ void CCommandLine::getTsys(ACS::doubleSeq& tsys) const
 
 void CCommandLine::getKCRatio(ACS::doubleSeq& ratio) const
 {
-    ratio.length(m_sectionsNumber);
-    for (int i=0;i<m_sectionsNumber;i++) {
-        ratio[i]=m_KCratio[i];
-    }
+    getKelvinCountsRatio(ratio);
 }
 
 void CCommandLine::getKelvinCountsRatio(ACS::doubleSeq& kcr) const
@@ -932,17 +1003,20 @@ void CCommandLine::getBandWidthAttr(ACS::doubleSeq& bw) const
 
     bw.length(m_sectionsNumber);
     for (int i=0;i<m_sectionsNumber;i++) {
-        bw[i]=m_bandWidth[i];
+        bw[i]=m_bandWidth[firstInput(i)];
     }
 }
 void CCommandLine::getTime(ACS::Time& tt)
 {
-    const auto reply = sendBackendCommand(Command::time());
-    // Wire time and ACS time are both in 100 ns ticks, with different epochs.
-    if (reply.unixTicks > std::numeric_limits<ACS::Time>::max() - ACSTIME2UNIXEPOCHOFFSET) {
-        _THROW_EXCPT(BackendsErrors::MalformedAnswerExImpl, "CCommandLine::getTime()");
+    tt = toAcsTime(sendBackendCommand(Command::time()));
+}
+
+ACS::Time CCommandLine::toAcsTime(const SkarabControl::Reply& reply) const
+{
+    if (!SkarabControl::validUnixTime(reply.unixTicks, ACSTIME2UNIXEPOCHOFFSET)) {
+        _THROW_EXCPT(BackendsErrors::MalformedAnswerExImpl, "CCommandLine::toAcsTime()");
     }
-    tt = reply.unixTicks + ACSTIME2UNIXEPOCHOFFSET;
+    return reply.unixTicks + ACSTIME2UNIXEPOCHOFFSET;
 }
 
 void CCommandLine::fillMainHeader(Backends::TMainHeader& bkd)
@@ -958,37 +1032,21 @@ void CCommandLine::fillMainHeader(Backends::TMainHeader& bkd)
 
 void CCommandLine::fillChannelHeader(Backends::TSectionHeader *chHr,const long& size)
 {
-    long index=0;
-    for (int i=0; i<m_sectionsNumber && index<size; ++i) {
-                //printf("i = %d\n", i);
-        //if (m_enabled[i]) {
-        //    if (index<size) {
-                chHr[index].id=i;
-                chHr[index].bins=m_bins[i];
-                chHr[index].bandWidth=m_bandWidth[i];
-                //m_frequency[i]=m_frequency[i]-m_bandWidth[i]/2.; // TBC !!
-                chHr[index].frequency=m_frequency[i];
-                chHr[index].attenuation[0]=m_attenuation[i];
-                chHr[index].attenuation[1]=m_attenuation[i];
-                chHr[index].sampleRate=m_sampleRate[i];
-                if (m_stokes==true) {
-                    chHr[index].inputs=2;
-                    chHr[index].feed=m_feedNumber[2*i];
-                    chHr[index].polarization=m_polarization[2*i];
-                    chHr[index].IF[0]=0;
-                    chHr[index].IF[1]=1;
-                }
-                else {
-                    chHr[index].inputs=1;
-                    chHr[index].feed=m_feedNumber[i];
-                    chHr[index].polarization=m_polarization[i];
-                    chHr[index].IF[0]=m_ifNumber[i];
-                }
-                //printf("feed = %d\n", chHr[index].feed);
-                //printf("pol = %d\n", m_polarization[i]);
-                index++;
-        //    }
-        //}
+    for (long i = 0; i < m_sectionsNumber && i < size; ++i) {
+        const long first = firstInput(i);
+        Backends::TSectionHeader& section = chHr[i];
+        section.id = i;
+        section.bins = m_bins[i];
+        section.bandWidth = m_bandWidth[first];
+        section.frequency = m_frequency[first];
+        section.sampleRate = m_sampleRate[i];
+        section.inputs = m_stokes ? 2 : 1;
+        section.feed = m_feedNumber[first];
+        section.polarization = m_stokes ? Backends::BKND_FULL_STOKES : m_polarization[i];
+        section.IF[0] = m_ifNumber[first];
+        section.attenuation[0] = m_attenuation[attenuationIndex(first)];
+        section.IF[1] = m_stokes ? m_ifNumber[first + 1] : 0;
+        section.attenuation[1] = m_stokes ? m_attenuation[attenuationIndex(first + 1)] : 0.0;
     }
 }
 
@@ -1038,6 +1096,8 @@ void CCommandLine::invalidateConfiguration()
 {
     m_SkarabInitialized = false;
     m_activeSetup.clear();
+    m_state.enabledSession = false;
+    m_state.selectionUnknown = false;
     m_verifySetup = false;
     m_sectionsNumber = m_inputsNumber = m_configuredInputs = m_beams = 0;
     m_integration = 0;
@@ -1046,25 +1106,22 @@ void CCommandLine::invalidateConfiguration()
 
 void CCommandLine::checkIdle()
 {
-    if (m_receiverActive && !(m_backendStatus & (1 << BUSY))) {
+    if ((m_state.acquiring || m_state.enabledSession || m_state.selectionUnknown) && !m_state.transferring()) {
         DWORD status;
         getBackendStatus(status);
     }
-    if (getIsBusy()) {
+    if (getIsBusy() || (m_state.enabledSession && m_frontendState != "ok")) {
         _THROW_EXCPT(BackendsErrors::BackendBusyExImpl, "CCommandLine::checkIdle()");
     }
 }
 
-void CCommandLine::requireInitialized()
+void CCommandLine::requireInitialized(bool allowReselection)
 {
-    if (m_SkarabInitialized && m_verifySetup) {
-        const auto config = sendBackendCommand(Command::getConfiguration());
-        DWORD status;
-        getBackendStatus(status);
-        if (config.fields[0] != m_activeSetup || (status & (1 << DATALINERROR))) {
-            invalidateConfiguration();
-        }
-        m_verifySetup = false;
+    if (m_SkarabInitialized && m_verifySetup) refreshStatus(true);
+    if (m_state.selectionUnknown && !allowReselection) {
+        _EXCPT(ComponentErrors::NotAllowedExImpl, impl, "CCommandLine::requireInitialized()");
+        impl.setReason("SKARAB feed selection unknown. Repeat enable or complete end-schedule");
+        throw impl;
     }
     if (!m_SkarabInitialized || m_inputsNumber <= 0) {
         _THROW_EXCPT(BackendsErrors::ConfigurationErrorExImpl, "CCommandLine::requireInitialized()");
@@ -1074,7 +1131,7 @@ void CCommandLine::requireInitialized()
 void CCommandLine::reportCommandError(const char* routine, const std::string& command, const SkarabControl::Error& error)
 {
     if (!m_channel.connected()) {
-        setStatusField(CMDLINERROR);
+        m_state.commandError = true;
         m_verifySetup = m_SkarabInitialized;
     }
     const std::string reason = "SKARAB command=" + command + " reason=" + error.what();
@@ -1105,29 +1162,32 @@ void CCommandLine::reportCommandError(const char* routine, const std::string& co
     throw cause;
 }
 
-void CCommandLine::openChannel()
+void CCommandLine::openChannel(unsigned long limitUs)
 {
     if (!m_configuration) {
         _THROW_EXCPT(BackendsErrors::ConnectionExImpl, "CCommandLine::openChannel()");
     }
+    const unsigned long connect = m_configuration->getConnectTimeout();
+    const unsigned long greeting = m_configuration->getCommandLineTimeout();
     try {
         m_channel.open((const char*)m_configuration->getAddress(), m_configuration->getPort(),
-                       m_configuration->getConnectTimeout(), m_configuration->getCommandLineTimeout());
+                       limitUs ? std::min(connect, limitUs) : connect,
+                       limitUs ? std::min(greeting, limitUs) : greeting);
     } catch (const SkarabControl::Error& ex) {
         reportCommandError("CCommandLine::openChannel()", "connect/version", ex);
     }
-    clearStatusField(CMDLINERROR);
+    m_state.commandError = false;
 }
 
-SkarabControl::Reply CCommandLine::sendBackendCommand(Message request)
+SkarabControl::Reply CCommandLine::sendBackendCommand(Message request, unsigned long limitUs)
 {
     if (!m_channel.connected()) {
-        openChannel();
-        m_reiniting = true;
+        openChannel(limitUs);
         ACS_LOG(LM_FULL_INFO,"CCommandLine::sendBackendCommand()",(LM_NOTICE,"SKARAB_SOCKET_RECONNECTED"));
     }
     try {
-        return m_channel.exchange(request, m_configuration->getCommandLineTimeout(), m_inputsNumber);
+        const unsigned long timeout = m_configuration->getCommandLineTimeout();
+        return m_channel.exchange(request, limitUs ? std::min(timeout, limitUs) : timeout, m_inputsNumber);
     } catch (const SkarabControl::Error& ex) {
         reportCommandError("CCommandLine::sendBackendCommand()", request.get_name(), ex);
     }
@@ -1143,7 +1203,8 @@ char* CCommandLine::getCommProtVersion()
     return CORBA::string_dup(sendBackendCommand(Command::version()).fields[0].c_str());
 }
 
-void CCommandLine::initializeConfiguration(const CConfiguration::TBackendSetup& setup)
+void CCommandLine::initializeConfiguration(const CConfiguration::TBackendSetup& setup,
+                                           double start, double sampleRate)
 {
     int i;
     m_sectionsNumber=setup.sections;
@@ -1172,18 +1233,11 @@ void CCommandLine::initializeConfiguration(const CConfiguration::TBackendSetup& 
     m_integration=DEFAULT_INTEGRATION;  // integration if by default zero...that means the 1/samplerate is the real integration time
     m_currentSampleRate=m_integration;  // this is given in milliseconds as sample period
     m_sampleSize=SAMPLESIZE;
-    m_commonSampleRate=DEFAULT_SAMPLE_RATE;
+    m_commonSampleRate=sampleRate;
     m_calPeriod=DEFAULT_DIODE_SWITCH_PERIOD;
     for (i=0;i<m_sectionsNumber;i++) {
-        //m_sampleRate[i]=DEFAULT_SAMPLE_RATE;
-        m_sampleRate[i]=2*m_bandWidth[i];
-        //if (m_bandWidth[i] == 1400.0)
-        if (m_freq == 0.0) //m_bandWidth[i] == 1400.0)
-            m_frequency[i] = 0.0;
-        else
-            //m_frequency[i]=STARTFREQUENCY-m_bandWidth[i]/2.;
-            m_frequency[i]=m_startFreq-m_bandWidth[i]/2.;
-        //m_bins[i]=BINSNUMBER;
+        m_sampleRate[i]=sampleRate;
+        m_frequency[i]=start;
         m_enabled[i]=true;
         m_tsys[i]=0.0;
         m_KCratio[i]=1.0;

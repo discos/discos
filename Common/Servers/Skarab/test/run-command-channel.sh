@@ -4,7 +4,9 @@ set -eu
 cd "$(dirname "$0")"
 protocol=../../../Libraries/DiscosBackendProtocol
 build=$(mktemp -d)
-trap 'rm -f "$build/test"; rmdir "$build"' EXIT
+trap 'rm -f "$build/test" "$build/state"; rmdir "$build"' EXIT
+"${CXX:-g++}" -std=c++14 -Wall -Wextra -I../include BackendStateTest.cpp -o "$build/state"
+"$build/state"
 ace_flags=()
 if [ -n "${ACE_ROOT:-}" ]; then
     ace_flags=(-isystem "$ACE_ROOT" -L"$ACE_ROOT/lib")

@@ -197,7 +197,7 @@
 	<polarizations>S S</polarizations>
 	<feed>0 0</feed>
 	<IF>0 1</IF>
-	<bins>65536</bins>
+	<bins>32768</bins>
 </Configuration>
 
 <Configuration>
@@ -431,7 +431,7 @@
 	<calSwitchingEnabled>TRUE</calSwitchingEnabled>
 	<inputPort>GREGORIAN</inputPort>
 	<beams>1</beams>
- 	<bandWidth>23.475</bandWidth>
+	<bandWidth>23.4375</bandWidth>
  	<attenuation>7.0</attenuation>		
 	<section_boards>0 1</section_boards>
 	<polarizations>S S</polarizations>
@@ -446,7 +446,7 @@
 	<calSwitchingEnabled>TRUE</calSwitchingEnabled>
 	<inputPort>GREGORIAN</inputPort>
 	<beams>1</beams>
- 	<bandWidth>23.475</bandWidth>
+	<bandWidth>23.4375</bandWidth>
  	<attenuation>7.0</attenuation>		
 	<section_boards>0 1</section_boards>
 	<polarizations>L R</polarizations>

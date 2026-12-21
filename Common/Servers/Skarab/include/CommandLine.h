@@ -24,6 +24,7 @@
 #include <DiscosBackendProtocol>
 #include "Common.h"
 #include "CommandChannel.h"
+#include "BackendState.h"
 //#include "Protocol.h"
 #include "Configuration.h"
 
@@ -137,8 +138,10 @@ public:
 	/**
 	 * Call this function to know if the baceknd is busy or not. This function is remapped on the BUSY field of the backed status
 	 */
-	bool getIsBusy() const { return m_receiverActive || (m_backendStatus & (1 << BUSY)); }
+	bool getIsBusy() const { return m_state.busy(); }
 	void setPointingSampling(bool sampling);
+    void requireIdleTransfer() const;
+    void requireSuspended() const;
 	void finishPointing();
 
 	/**
@@ -194,15 +197,7 @@ public:
 			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,
 			BackendsErrors::BackendBusyExImpl);
 	
-	/**
-	 * This function is called by the control thread in order to check the beackend clock matches with the host computer clock. In the two times do not
-	 * match a log file in sent and the TIME_SYNC flag is set.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	*/
+	/** Periodic status, clock and configuration check. */
 	void checkTime();
 	
 	/**
@@ -283,8 +278,7 @@ public:
 	 * @throw BackendsErrors::NakExImpl
 	 * @throw BackendErrors::BackendBusyExImpl
 	 */
-	void startDataAcquisition() throw (BackendsErrors::BackendBusyExImpl,BackendsErrors::ConnectionExImpl,
-			BackendsErrors::NakExImpl,ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl);
+	void startDataAcquisition();
 
 	/**
 	 * This function will stop the current acquisition job. 
@@ -440,7 +434,7 @@ public:
 	 * Called by the component to fill the <i>Backends::TMainHeader</i> with the proper informations.
 	 * @param bkd the stucture that contains the required information.
 	 */
-    void requireInitialized();
+    void requireInitialized(bool allowReselection = false);
 	void fillMainHeader(Backends::TMainHeader& bkd);
 	
 	/**
@@ -491,32 +485,15 @@ private:
     Management::Scheduler_var m_Scheduler;
 
 
-	/**
-	 * List the fields of the backend status 
-	 */
-	enum TstatusFields {
-		TIME_SYNC=0,             /*!< backend time not sync  */
-		BUSY=1,                        /*!< backend is busy(transfer job initiated) and cannot accept other commands */
-		SUSPEND=2,				  /*!< backend data flow is suspended */
-		SAMPLING=3,              /*!< backend is recording */
-		CMDLINERROR=4,      /*!< error in the command line */ 
-		DATALINERROR=5     /*!< error in the data line */
-	};
+    using Transfer = SkarabControl::BackendState::Transfer;
+    SkarabControl::BackendState m_state;
     SkarabControl::Channel m_channel;
     std::string m_activeSetup;
-    bool m_receiverActive = false;
+    std::string m_frontendState;
     bool m_stopConfirmed = false;
     bool m_verifySetup = false;
-    bool m_reiniting = false;
 	/** Component configuration data */
 	CConfiguration *m_configuration;
-	/** This is the epoch of the last update from the backend */
-	TIMEVALUE m_lastUpdate;
-	/**
-	 * This mark the stat time fo the acquisition, used to check if the
-	 * real transfer respect the backend initialization latency
-	 */
-	TIMEVALUE m_acquisitionStartEpoch;
 	/** 
 	 * attenuator value for each backend input
 	*/
@@ -583,14 +560,6 @@ private:
 	 */
 	//CProtocol::TInputs m_defaultInput[MAX_BOARDS_NUMBER];
 	WORD m_defaultInputSize;
-	/**
-	 * That's the clock of the backend. Is has the precision of one second
-	 */
-	TIMEVALUE m_backendTime;
-	/**
-	 * This is a pattern variable that soters the status of the component
-	 */
-	DWORD m_backendStatus;
 	/**
 	 * millisecond of integration
 	 */
@@ -661,70 +630,28 @@ private:
 
 	double m_TsysRange_freq;
     double m_TsysRange_bw;
-    double m_startFreq;
-    double m_freq;
 
 	/**
 	 * Pointer to the configuration table, every record of the table stores a possible backend setup.
 	 */
 	IRA::CDBTable * m_configTable;
 	
-	/**
-	 * This function will upload the default configuration into the backend. This method should be called at the component startup
-	 * in order prevent the inconsistent status of the backend when it not configured yet. The deafult configuration is BWG, 8db
-	 * and 2000Mhz bandwidth. The integration time is also loaded.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 */
-	void setDefaultConfiguration(const IRA::CString & config) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ReplyNotValidExImpl,BackendsErrors::BackendFailExImpl);
-	
-	/**
-	 * This method is called to set up the component in order to get the desired configuration. Defaults  and
-	 * hard coded values are set according to the configuration.
-	 * @param config name of the configuration to be loaded
-	 * @return false if the configuration name is not coded or known
-	 */ 
-	void initializeConfiguration(const CConfiguration::TBackendSetup& setup);
-	
-    void openChannel();
+    void initializeConfiguration(const CConfiguration::TBackendSetup& setup,
+                                 double start, double sampleRate);
+
+    void openChannel(unsigned long limitUs = 0);
+    void refreshStatus(bool verify, unsigned long limitUs = 0);
+    ACS::Time toAcsTime(const SkarabControl::Reply& reply) const;
+    void selectInputs(SkarabControl::FeedSelection selection);
+    void loadAttenuations();
+    long firstInput(long section) const { return m_stokes ? 2 * section : section; }
+    // Cache by physical feed/IF so changing the selection never moves a level.
+    long attenuationIndex(long input) const { return 2 * m_feedNumber[input] + m_ifNumber[input]; }
     void stopSubscan();
     void invalidateConfiguration();
     void checkIdle();
     [[noreturn]] void reportCommandError(const char* routine, const std::string& command, const SkarabControl::Error& error);
-    SkarabControl::Reply sendBackendCommand(Message request);
-
-	/**
-	 * This function will set the status bit corresponding to the given field 
-	 */
-	inline void setStatusField(TstatusFields field) { m_backendStatus |= 1 << field; }
-
-	/**
-	 * This function will unset (cleared) the status bit corresponding to the given field 
-	 */
-	inline void clearStatusField(TstatusFields field) { m_backendStatus &= ~(1 << field); }
-
-    /*bool m_SKARAB_1;
-    bool m_SKARAB_2;
-    bool m_SKARAB_3;
-    bool m_SKARAB_4;
-    bool m_SKARAB_5;
-    bool m_SKARAB_6;
-    bool m_SKARAB_7;
-    bool m_SKARAB_8;
-    bool m_SKARAB_9;
-    bool m_SKARAB_10;
-    bool m_SKARAB_11;
-    bool m_SKARAB_12;
-    bool m_SKARAB_13;
-    bool m_SKARAB_14;
-    bool m_SKARAB_15;
-    bool m_SKARAB_16;
-    bool m_SKARAB_17;*/
-
+    SkarabControl::Reply sendBackendCommand(Message request, unsigned long limitUs = 0);
 
     bool m_SkarabInitialized;
 

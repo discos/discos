@@ -113,6 +113,33 @@ int main()
     });
     channel.close();
 
+    // Before set-enable and after end-schedule the frontend returns all
+    // configured boards. Nodding must preserve feed order and IF adjacency.
+    loopback([](ACE_SOCK_Stream& peer) {
+        writeLine(peer, greeting);
+        answer(peer, "?get-rms\r\n", "!get-rms,ok,0,1,10,11,20,21,30,31,40,41,50,51,60,61\r\n");
+        answer(peer, "?set-enable,6,2\r\n", "!set-enable,ok\r\n");
+        answer(peer, "?get-tpi,0,0\r\n", "!get-tpi,ok,60,61,20,21\r\n");
+        answer(peer, "?get-rms\r\n", "!get-rms,ok,60,61,20,21\r\n");
+        answer(peer, "?set-enable,2,2\r\n", "!set-enable,ok\r\n");
+        answer(peer, "?get-rms\r\n", "!get-rms,ok,20,21\r\n");
+        answer(peer, "?end-schedule\r\n", "!end-schedule,ok\r\n");
+        answer(peer, "?get-tpi,0,0\r\n", "!get-tpi,ok,0,1,10,11,20,21,30,31,40,41,50,51,60,61\r\n");
+    }, [&](unsigned short port) {
+        open(port);
+        const std::vector<double> all{0,1,10,11,20,21,30,31,40,41,50,51,60,61};
+        const std::vector<double> nod{60,61,20,21};
+        assert(channel.exchange(Command::getRms(), timeout, 14).samples == all);
+        channel.exchange(Command::setEnable(6,2), timeout);
+        assert(channel.exchange(Command::getTpi(), timeout, 4).samples == nod);
+        assert(channel.exchange(Command::getRms(), timeout, 4).samples == nod);
+        channel.exchange(Command::setEnable(2,2), timeout);
+        assert(channel.exchange(Command::getRms(), timeout, 2).samples.at(1) == 21);
+        channel.exchange(Command::endSchedule(), timeout);
+        assert(channel.exchange(Command::getTpi(), timeout, 14).samples == all);
+    });
+    channel.close();
+
     auto badReply = [&](DiscosBackend::Message request, std::string wire, Error::Kind kind) {
         loopback([&](ACE_SOCK_Stream& peer) {
             writeLine(peer, greeting);

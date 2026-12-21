@@ -122,10 +122,10 @@ bool CConfiguration::getSetupFromID(const IRA::CString setupID,TBackendSetup& se
             else if (ret=="R") {
 				setup.polarizations[i]=Backends::BKND_RCP;
 			}
-            else {
+            else if (ret=="S") {
                 setup.polarizations[i]=Backends::BKND_FULL_STOKES;
             }
-            //printf("setup.pol = %d\n", setup.polarizations[i]);
+            else return false;
 			if (!IRA::CIRATools::getNextToken(feed,start_feed,' ',ret)) return false;
 			setup.feed[i]=ret.ToLong();
 			if (!IRA::CIRATools::getNextToken(ifs,start_ifs,' ',ret)) return false;

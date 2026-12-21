@@ -1,6 +1,7 @@
 // $Id: SkarabImpl.cpp,v 1.1 2011-03-14 14:15:07 c.migoni Exp $
 
 #include "SkarabImpl.h"
+#include <memory>
 #include <Definitions.h>
 #include <ComponentErrors.h>
 #include <LogFilter.h>
@@ -50,6 +51,8 @@ SkarabImpl::SkarabImpl(const ACE_CString &CompName,maci::ContainerServices *cont
 {
     AUTO_TRACE("SkarabImpl::SkarabImpl");
     m_initialized=false;
+    m_commandLine=NULL;
+    m_parser=NULL;
     m_pointingRecorder=false;
     m_senderThread=NULL;
     m_controlThread=NULL;
@@ -60,7 +63,7 @@ SkarabImpl::~SkarabImpl()
     AUTO_TRACE("SkarabImpl::~SkarabImpl()");
     // if the initialization failed...clear everything as well.
     // otherwise it is called by the cleanUp procedure.
-    if (!m_initialized) deleteAll();
+    deleteAll();
 }
 
 void SkarabImpl::initialize() throw (ACSErr::ACSbaseExImpl)
@@ -77,9 +80,12 @@ void SkarabImpl::initialize() throw (ACSErr::ACSbaseExImpl)
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"CONFIGURATION_OK"));
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"INITIALIIZING_COMMUNICATION_LINES"));
     _IRA_LOGFILTER_ACTIVATE(m_configuration.getRepetitionCacheTime(),m_configuration.getRepetitionExpireTime());
+    // From here deleteAll() also handles partial initialization.
+    m_initialized=true;
     try {
-        line=new CCommandLine(getContainerServices());
-        m_commandLine=new CSecureArea<CCommandLine>(line);
+        std::unique_ptr<CCommandLine> pending(new CCommandLine(getContainerServices()));
+        m_commandLine=new CSecureArea<CCommandLine>(pending.get());
+        line=pending.release();
     }
     catch (std::bad_alloc& ex) {
         _EXCPT(ComponentErrors::MemoryAllocationExImpl,dummy,"SkarabImpl::initialize()");
@@ -161,7 +167,6 @@ void SkarabImpl::initialize() throw (ACSErr::ACSbaseExImpl)
     catch (...) {
         _THROW_EXCPT(ComponentErrors::UnexpectedExImpl,"SkarabImpl::initialize()");
     }
-    m_initialized=true;
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"COMPSTATE_INITIALIZED"));
 }
 
@@ -189,10 +194,8 @@ void SkarabImpl::execute() throw (ACSErr::ACSbaseExImpl)
         deleteAll();
         throw;
     }
-    //resume the threads
-    //m_senderThread->resume();
-    //m_controlThread->resume();
     try {
+        m_controlThread->resume();
         startPropertiesMonitoring();
     }
     catch (acsthreadErrType::CanNotStartThreadExImpl& E) {
@@ -221,21 +224,23 @@ void SkarabImpl::deleteAll()
         if (m_controlThread!=NULL) {
             m_controlThread->suspend();
         }
-        if (m_commandLine) {
-            delete m_commandLine;
-            m_commandLine=NULL;
-        }
         if (m_senderThread!=NULL) {
             getContainerServices()->getThreadManager()->destroy(m_senderThread);
             m_senderThread=NULL;
+            ACS_LOG(LM_FULL_INFO,"SkarabImpl::deleteAll()",(LM_NOTICE,"SKARAB_SENDER_DESTROYED"));
         }
         if (m_controlThread!=NULL) {
             getContainerServices()->getThreadManager()->destroy(m_controlThread);
             m_controlThread=NULL;
+            ACS_LOG(LM_FULL_INFO,"SkarabImpl::deleteAll()",(LM_NOTICE,"SKARAB_SUPERVISOR_DESTROYED"));
         }
         if (m_parser) {
             delete m_parser;
             m_parser=NULL;
+        }
+        if (m_commandLine) {
+            delete m_commandLine;
+            m_commandLine=NULL;
         }
         // need to be closed before the thread that makes use of it
         // m_dataLine.Close(err);
@@ -250,7 +255,9 @@ void SkarabImpl::deleteAll()
 void SkarabImpl::cleanUp()
 {
     AUTO_TRACE("SkarabImpl::cleanUp()");
+    ACS_LOG(LM_FULL_INFO,"SkarabImpl::cleanUp()",(LM_NOTICE,"SKARAB_CLEANUP_BEGIN"));
     stopPropertiesMonitoring();
+    ACS_LOG(LM_FULL_INFO,"SkarabImpl::cleanUp()",(LM_NOTICE,"SKARAB_MONITORING_STOPPED"));
     deleteAll();
     CharacteristicComponentImpl::cleanUp();
 }
@@ -290,6 +297,7 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
     //DWORD tpi[MAX_SECTION_NUMBER];
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
+        line->requireIdleTransfer();
         line->requireInitialized();
     } catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         throw ex.getComponentErrorsEx();
@@ -312,11 +320,9 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
             // The Scheduler selects a section and uses its first input for the beam model.
             chHeader[section].inputs = 1;
         }
-        line.Release();
         try {
             m_senderThread->preparePointing(header, chHeader);
-            CSecAreaResourceWrapper<CCommandLine> pointingLine=m_commandLine->Get();
-            pointingLine->startDataAcquisition();
+            line->startDataAcquisition();
         }
         catch (ACSErr::ACSbaseExImpl& ex) {
             m_senderThread->stopPointing();
@@ -490,19 +496,23 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
     AUTO_TRACE("SkarabImpl::sendData()");
 
     if (m_pointingRecorder) {
+        bool started = false;
         try {
+            CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
+            line->requireSuspended();
+            line->requireInitialized();
             m_senderThread->setSleepTime(1000000); // 100 ms in ACS ticks
             m_senderThread->startPointing(startTime);
+            started = true;
             m_senderThread->resume();
+            line->setPointingSampling(true);
         }
         catch (ACSErr::ACSbaseExImpl& ex) {
-            m_senderThread->stopPointing();
+            if (started) m_senderThread->stopPointing();
             _ADD_BACKTRACE(BackendsErrors::TXErrorExImpl, impl, ex, "SkarabImpl::sendData()");
             impl.setDetails("Cannot start polling SKARAB pointing samples");
             throw impl.getBackendsErrorsEx();
         }
-        CSecAreaResourceWrapper<CCommandLine> pointingLine=m_commandLine->Get();
-        pointingLine->setPointingSampling(true);
         return;
     }
 

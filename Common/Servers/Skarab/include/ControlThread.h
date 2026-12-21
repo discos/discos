@@ -11,6 +11,7 @@
 /* Carlo Migoni(carlo.migoni@inaf.it) 16/03/2023      Creation                                                  */
 /* Carlo Migoni(carlo.migoni@inaf.it)                                                                           */
 
+#include <chrono>
 #include <acsThread.h>
 #include <IRA>
 #include "CommandLine.h"
@@ -60,6 +61,10 @@ public:
 
 protected:
 	CSecureArea<CCommandLine>* m_pData;
+
+private:
+	const std::chrono::nanoseconds m_checkPeriod;
+	std::chrono::steady_clock::time_point m_nextCheck;
 };
 
 
