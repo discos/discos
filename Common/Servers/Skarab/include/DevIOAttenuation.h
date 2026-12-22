@@ -19,8 +19,7 @@
 using namespace IRA;
 
 /**
- * This class is derived from template DevIO and it is used by the attenuation  property  of the TotalPower
- * component. 
+ * Attenuation in dB for each selected SKARAB input, in feed and IF order.
  * @author <a href=mailto:carlo.migoni@inaf.it>Carlo Migoni</a>,
  * Osservatorio Astronomico di Cagliari, Italia
 */
@@ -50,7 +49,7 @@ public:
 	*/
 	bool initializeValue()
 	{		
-		AUTO_TRACE("DevIOAttenuation::initializeValue()");		
+		AUTO_TRACE("DevIOAttenuation::initializeValue()");
 		return false;
 	}
 	
@@ -64,17 +63,15 @@ public:
 		// get the CommandLine .......
 		CSecAreaResourceWrapper<CCommandLine> line=m_pLink->Get();
 		try {
-			//line->getAttenuationAttr(m_val);
 			line->getAttenuation(m_val);
 		}
 		catch (ACSErr::ACSbaseExImpl& E) {
 			_ADD_BACKTRACE(ComponentErrors::PropertyErrorExImpl,dummy,E,"DevIOAttenuation::read()");
 			dummy.setPropertyName("attenuation");
 			dummy.setReason("Property could not be read");
-			//_IRA_LOGGUARD_LOG_EXCEPTION(m_logGuard,dummy,LM_DEBUG);
 			throw dummy;
 		} 				
-		timestamp=getTimeStamp();  //complition time
+		timestamp=getTimeStamp();
 		return m_val;
 	}
 	/**
@@ -89,7 +86,6 @@ public:
 private:
 	CSecureArea<CCommandLine>* m_pLink;
 	ACS::doubleSeq m_val;
-	//CLogGuard m_logGuard;
 };
 
 

@@ -92,6 +92,8 @@
 				</xs:sequence>
 				<xs:attribute name="IPAddress" type="xs:string" use="required" />
 				<xs:attribute name="Port" type="xs:unsignedShort" use="required" />
+                <xs:attribute name="DMedSimulatorPort" type="xs:unsignedShort" use="optional" default="0" />
+                <xs:attribute name="DMedWriteEnabled" type="xs:unsignedByte" use="optional" default="0" />
 				<!-- timeout (microseconds) applied when trying to connect to the backend -->
 				<xs:attribute name="ConnectTimeout" type="xs:unsignedLong" use="required" />
 				<!-- timeout (microseconds) applied when trying to receive data from the to the backend -->

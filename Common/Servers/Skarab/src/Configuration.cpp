@@ -1,6 +1,8 @@
 // $Id: Configuration.cpp,v 1.2 2011-05-12 14:14:31 c.migoni Exp $
 
 #include "Configuration.h"
+#include <cstdlib>
+#include <string>
 
 #define _GET_DWORD_ATTRIBUTE(ATTRIB,DESCR,FIELD) { \
 	DWORD tmpw; \
@@ -11,7 +13,7 @@
 	} \
 	else { \
 		FIELD=tmpw; \
-		ACS_DEBUG_PARAM("CConfiguration::Init()",DESCR" %lu",tmpw); \
+		ACS_DEBUG_PARAM("CConfiguration::Init()",DESCR" %lu",static_cast<unsigned long>(tmpw)); \
 	} \
 }
 
@@ -41,34 +43,16 @@ CConfiguration::~CConfiguration()
 	}
 }
 
-bool CConfiguration::getInputPorts(const IRA::CString& conf,CProtocol::TInputs* inputPort,WORD& size)
+bool CConfiguration::validInputPorts(const IRA::CString& ports) const
 {
-	int start=0;
-	IRA::CString ret;
-	size=0;
-	while (IRA::CIRATools::getNextToken(conf,start,' ',ret)) {
-		if (size>=MAX_BOARDS_NUMBER) return false;
-		if (ret=="PRIMARY") {
-			inputPort[size]=CProtocol::PRIMARY;
-		}
-		else if (ret=="BWG") {
-			inputPort[size]=CProtocol::BWG;
-		}
-		else if (ret=="GREGORIAN") { // GREGORIAN
-			inputPort[size]=CProtocol::GREGORIAN;
-		}
-		else {
-			return false;
-		}
-		size++;
-	}
-	if ((size!=1) && (size!=m_dwBoardsNumber)) return false; // the size of inputs vector should be 1 or equal to the number of boards
-	if ((size==1)) {  // if the provided list of input ports is one element, i'll fill everything up to the maximum number of boards
-		for (WORD k=1;k<MAX_BOARDS_NUMBER;k++) {
-			inputPort[k]=inputPort[0];
-		}
-	}
-	return true;
+    int start = 0;
+    WORD count = 0;
+    IRA::CString token;
+    while (IRA::CIRATools::getNextToken(ports, start, ' ', token)) {
+        if (++count > MAX_BOARDS_NUMBER) return false;
+        if (!(token == "PRIMARY" || token == "BWG" || token == "GREGORIAN")) return false;
+    }
+    return count == 1 || (count > 0 && count == m_dwBoardsNumber);
 }
 
 bool CConfiguration::getSetupFromID(const IRA::CString setupID,TBackendSetup& setup) throw (ComponentErrors::CDBAccessExImpl)
@@ -85,9 +69,8 @@ bool CConfiguration::getSetupFromID(const IRA::CString setupID,TBackendSetup& se
 		m_configurationTable->Next();
 	}
 	if (done) {
-		setup.setupID=(*m_configurationTable)["configurationID"]->asString();
 		setup.sections=(*m_configurationTable)["sections"]->asLongLong();
-		if (setup.sections>MAX_SECTION_NUMBER) {
+		if (setup.sections<=0 || setup.sections>MAX_SECTION_NUMBER) {
 			return false;
 		}
 		if ((*m_configurationTable)["calSwitchingEnabled"]->asString()=="TRUE") {
@@ -97,7 +80,7 @@ bool CConfiguration::getSetupFromID(const IRA::CString setupID,TBackendSetup& se
 			setup.calSwitchEnabled=false;
 		}
 		inputPorts=(*m_configurationTable)["inputPort"]->asString();
-		if (!getInputPorts(inputPorts,setup.inputPort,setup.inputPorts)) {
+		if (!validInputPorts(inputPorts)) {
 			_EXCPT(ComponentErrors::CDBAccessExImpl,impl,"");
 			impl.setFieldName("Configuration.inputPort");
 			throw impl;
@@ -130,7 +113,7 @@ bool CConfiguration::getSetupFromID(const IRA::CString setupID,TBackendSetup& se
 			setup.feed[i]=ret.ToLong();
 			if (!IRA::CIRATools::getNextToken(ifs,start_ifs,' ',ret)) return false;
 			setup.ifs[i]=ret.ToLong();
-			ACS_LOG(LM_FULL_INFO,"CConfiguration::getSetupFromID()",(LM_DEBUG,"Sections: %d - Board: %d - Polarization: %d - Feed: %d - Ifs: %d",i,setup.section_boards[i],setup.polarizations[i],setup.feed[i],setup.ifs[i]));
+			ACS_LOG(LM_FULL_INFO,"CConfiguration::getSetupFromID()",(LM_DEBUG,"Input: %d - Board: %ld - Polarization: %d - Feed: %ld - IF: %ld",i,setup.section_boards[i],setup.polarizations[i],setup.feed[i],setup.ifs[i]));
 		}
 		setup.bins=(*m_configurationTable)["bins"]->asLongLong();
 		return true;
@@ -162,6 +145,29 @@ void CConfiguration::init(maci::ContainerServices *Services) throw (ComponentErr
 	_GET_DWORD_ATTRIBUTE("DataBufferSize","Size of data packet is (bytes)",m_dwDataBufferSize);
 	
 	if (m_dwBoardsNumber>MAX_BOARDS_NUMBER) m_dwBoardsNumber=MAX_BOARDS_NUMBER;
+
+    const char* station = std::getenv("STATION");
+    if (station && std::string(station) == "Medicina") {
+        DWORD simulator = 0, port = 0, writable = 0;
+        _GET_DWORD_ATTRIBUTE("DMedSimulatorPort", "DIMED loopback port", simulator);
+        _GET_DWORD_ATTRIBUTE("DMedWriteEnabled", "DIMED writes enabled", writable);
+        if (simulator) {
+            m_dmedAddress = "127.0.0.1";
+            port = simulator;
+        } else if (!CIRATools::getDBValue(Services, "IP", m_dmedAddress, "alma/", "DataBlock/DMed") ||
+                   !CIRATools::getDBValue(Services, "PORT", port, "alma/", "DataBlock/DMed")) {
+            _EXCPT(ComponentErrors::CDBAccessExImpl, impl, "CConfiguration::init()");
+            impl.setFieldName("DataBlock/DMed IP/PORT");
+            throw impl;
+        }
+        if (!port || port > 65535 || writable > 1 || m_dmedAddress == "") {
+            _EXCPT(ComponentErrors::CDBAccessExImpl, impl, "CConfiguration::init()");
+            impl.setFieldName("DIMED endpoint or DMedWriteEnabled");
+            throw impl;
+        }
+        m_dmedPort = port;
+        m_dmedWritable = writable == 1;
+    }
 
 	// read the configurations
 	IRA::CError error;

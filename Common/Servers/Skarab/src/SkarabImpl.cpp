@@ -23,7 +23,7 @@
 #include "DevIOSectionsNumber.h"
 #include "SenderThread.h"
 
-static char *rcsId="@(#) $Id: SkarabImpl.cpp,v 1.1 2011-03-14 14:15:07 c.migoni Exp $";
+static const char *rcsId="@(#) $Id: SkarabImpl.cpp,v 1.1 2011-03-14 14:15:07 c.migoni Exp $";
 static void *use_rcsId = ((void)&use_rcsId,(void *) &rcsId);
 
 using namespace SimpleParser;
@@ -61,21 +61,17 @@ SkarabImpl::SkarabImpl(const ACE_CString &CompName,maci::ContainerServices *cont
 SkarabImpl::~SkarabImpl()
 {
     AUTO_TRACE("SkarabImpl::~SkarabImpl()");
-    // if the initialization failed...clear everything as well.
-    // otherwise it is called by the cleanUp procedure.
+    // Also release resources after a partial initialization.
     deleteAll();
 }
 
 void SkarabImpl::initialize() throw (ACSErr::ACSbaseExImpl)
 {
-    CError Err;
     CSenderThread::TSenderParameter threadPar;
     CCommandLine* line;
-    //IRA::CString hostName,hostAddress;
     AUTO_TRACE("SkarabImpl::initialize()");
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"COMPSTATE_INITIALIZING"));
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"READING_CONFIGURATION"));
-    // could throw an ComponentErrors::CDBAccessExImpl exception
     m_configuration.init(getContainerServices());
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"CONFIGURATION_OK"));
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::initialize()",(LM_INFO,"INITIALIIZING_COMMUNICATION_LINES"));
@@ -150,9 +146,7 @@ void SkarabImpl::initialize() throw (ACSErr::ACSbaseExImpl)
     m_parser->add("freezeCalibration", new function0<CCommandLine,non_constant, void_type>(line,&CCommandLine::freezeCalibration),0 );
 
     threadPar.sender=this;
-    threadPar.command=m_commandLine;
     threadPar.configuration=&m_configuration;
-    //threadPar.dataLine=&m_dataLine;
     try {
         CSenderThread::TSenderParameter *temp=&threadPar;
         m_senderThread=getContainerServices()->getThreadManager()->create<CSenderThread,CSenderThread::TSenderParameter*> (
@@ -174,10 +168,8 @@ void SkarabImpl::execute() throw (ACSErr::ACSbaseExImpl)
 {
     AUTO_TRACE("SkarabImpl::execute()");
     ACS::Time time;
-    IRA::CError error;
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::execute()",(LM_INFO,"BACKEND_INITIAL_CONFIGURATION"));
     try {
-        //sets the property defaults....some of them cannot be changed any more (hardware dependent)
         m_pbackendName->getDevIO()->write(getComponent()->getName(),time);
     }
     catch (ACSErr::ACSbaseExImpl& ex) {
@@ -213,7 +205,6 @@ void SkarabImpl::execute() throw (ACSErr::ACSbaseExImpl)
 
 void SkarabImpl::deleteAll()
 {
-    IRA::CError err;
     if (m_initialized) {
         if (m_senderThread!=NULL) {
             if (m_pointingRecorder) {
@@ -242,9 +233,6 @@ void SkarabImpl::deleteAll()
             delete m_commandLine;
             m_commandLine=NULL;
         }
-        // need to be closed before the thread that makes use of it
-        // m_dataLine.Close(err);
-        // ACS_LOG(LM_FULL_INFO,"SkarabImpl::deleteAll()",(LM_INFO,"DATA_LINE_CLOSED"));
         _IRA_LOGFILTER_FLUSH;
         _IRA_LOGFILTER_DESTROY;
         ACS_LOG(LM_FULL_INFO,"SkarabImpl::deleteAll()",(LM_INFO,"LOGS_FLUSHED"));
@@ -294,11 +282,9 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
     AUTO_TRACE("SkarabImpl::sendHeader()");
     Backends::TMainHeader header = {};
     Backends::TSectionHeader chHeader[MAX_SECTION_NUMBER] = {};
-    //DWORD tpi[MAX_SECTION_NUMBER];
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
-        line->requireIdleTransfer();
-        line->requireInitialized();
+        line->verifyHeader();
     } catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         throw ex.getComponentErrorsEx();
     } catch (BackendsErrors::BackendsErrorsExImpl& ex) {
@@ -338,24 +324,6 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
         }
         return;
     }
-    /*try {
-        line->setTime();
-    }
-    catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getComponentErrorsEx();
-    }
-    catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getBackendsErrorsEx();
-    }
-    catch (...) {
-        _EXCPT(ComponentErrors::UnexpectedExImpl,dummy,"SkarabImpl::sendHeader()");
-        dummy.log(LM_DEBUG);
-        throw dummy.getComponentErrorsEx();
-    }
-    */
-
     char buffer[sizeof(Backends::TMainHeader)+header.sections*sizeof(Backends::TSectionHeader)];
 
     memcpy(buffer,(void *)&header,sizeof(Backends::TMainHeader));
@@ -377,49 +345,8 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
         impl.log(LM_DEBUG);
         throw impl.getComponentErrorsEx();
     }
-    #else
-    /*printf("Sects: %d beams: %d integration: %d sampleSize: %d\n",header.sections,header.beams,
-            header.integration,header.sampleSize);
-    for(int h=0;h<header.sections;h++) {
-        printf("id: %d bins: %d pol: %d bw: %lf freq: %lf att L: %lf att R: %lf sr: %lf feed: %d\n",
-                chHeader[h].id,
-                chHeader[h].bins,
-                chHeader[h].polarization,
-                chHeader[h].bandWidth,
-                chHeader[h].frequency,
-                chHeader[h].attenuation[0],
-                chHeader[h].attenuation[1],
-                chHeader[h].sampleRate,
-                chHeader[h].feed);
-    }*/
-    #endif
     ACS_LOG(LM_FULL_INFO,"SkarabImpl::sendHeader()",(LM_INFO,"HEADERS_SENT"));
-    // inform the sender thread about the configuration......
-    m_senderThread->saveDataHeader(&header,chHeader);
-    // measure the zero tpi
-    #ifndef BKD_DEBUG
-    /*try {
-        //line->getZeroTPI(tpi);
-    }
-    catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getComponentErrorsEx();
-    }
-    catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getBackendsErrorsEx();
-    }
-    catch (...) {
-        _EXCPT(ComponentErrors::UnexpectedExImpl,dummy,"SkarabImpl::sendHeader()");
-        dummy.log(LM_DEBUG);
-        throw dummy.getComponentErrorsEx();
-    }*/
-    #else
-    //for(int i=0;i<MAX_INPUT_NUMBER;tpi[i]=0,i++);
     #endif
-    // now comunicate the reading to the sender thread.....
-    //m_senderThread->saveZero(tpi);
-    // start the job for the backend.....
     try {
         line->startDataAcquisition();
     }
@@ -516,11 +443,9 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
         return;
     }
 
-    TIMEVALUE now;
-    ACS::Time expectedStartTime;
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
-        expectedStartTime=line->resumeDataAcquisition(startTime);
+        line->resumeDataAcquisition();
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         throw ex.getComponentErrorsEx();
@@ -533,11 +458,6 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
         dummy.log(LM_DEBUG);
         throw dummy.getComponentErrorsEx();
     }
-    // if the resume succeeds....than set the start time accordingly.
-    //I explicitly release the mutex before accessing the sender thread because it also make use of the command line...just to make sure to avoid deadlock
-    line.Release();
-    m_senderThread->saveStartTime(expectedStartTime);
-    //m_senderThread->resumeTransfer();
 }
 
 void SkarabImpl::sendStop() throw (CORBA::SystemException, BackendsErrors::BackendsErrorsEx,
@@ -571,9 +491,6 @@ void SkarabImpl::sendStop() throw (CORBA::SystemException, BackendsErrors::Backe
         dummy.log(LM_DEBUG);
         throw dummy.getComponentErrorsEx();
     }
-    //I explicity release the mutex before accessing the sender thread because it also make use of the command line...just to make sure to avoid deadlock
-    //line.Release();
-    //m_senderThread->suspendTransfer();
 
     try {
         getSender()->stopSend(FLOW_NUMBER);
@@ -667,7 +584,7 @@ ACS::doubleSeq *SkarabImpl::getTpi() throw (CORBA::SystemException,
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     ACS::doubleSeq_var tpi=new ACS::doubleSeq;
     try {
-        line->getSample(tpi,false);
+        line->getTpi(tpi);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         throw ex.getComponentErrorsEx();
@@ -689,12 +606,8 @@ ACS::doubleSeq * SkarabImpl::getZero () throw (CORBA::SystemException,
     AUTO_TRACE("SkarabImpl::getZero()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     ACS::doubleSeq_var tpi=new ACS::doubleSeq;
-    //TODO: how many sections????
-    //tpi->length(2);
     try {
-        line->getSample(tpi,true);
-        //tpi[0]=0.0;
-        //tpi[1]=0.0;
+        line->getZero(tpi);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         throw ex.getComponentErrorsEx();
@@ -715,10 +628,6 @@ void SkarabImpl::setKelvinCountsRatio(const ACS::doubleSeq& ratio, const ACS::do
     AUTO_TRACE("SkarabImpl::setKelvinCountsRatio()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     line->saveTsys(tsys,ratio);
-    //if (m_senderThread) {
-        //m_senderThread->setKelvinCountsRatio(ratio);
-    //ACS_LOG(LM_FULL_INFO,"SkarabImpl::setKelvinCountsRatio()",(LM_INFO,"KELVIN_COUNTS_CONVERSION_FACTOR_SET"));
-    //}
 }
 
 void SkarabImpl::enableChannels(const ACS::longSeq& enable) throw (CORBA::SystemException,ComponentErrors::ComponentErrorsEx,
@@ -842,7 +751,7 @@ void SkarabImpl::activateNoiseCalibrationSwitching(CORBA::Long interleave) throw
     AUTO_TRACE("SkarabImpl::activateNoiseCalibrationSwitching()");
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
-        line->activateCalSwitching(interleave); // NOT YET AVAILABLE
+        line->activateCalSwitching(interleave);
     }
     catch (ComponentErrors::ComponentErrorsExImpl& ex) {
         throw ex.getComponentErrorsEx();
@@ -899,29 +808,6 @@ void SkarabImpl::setIntegration(CORBA::Long Integration) throw (CORBA::SystemExc
     }
 }
 
-void SkarabImpl::setShift(CORBA::Long Shift) throw (CORBA::SystemException,ComponentErrors::ComponentErrorsEx,
-        BackendsErrors::BackendsErrorsEx)
-{
-    AUTO_TRACE("SkarabImpl::setShift()");
-    CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
-    try {
-        //line->setShift(Shift);
-    }
-    catch (ComponentErrors::ComponentErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getComponentErrorsEx();
-    }
-    catch (BackendsErrors::BackendsErrorsExImpl& ex) {
-        ex.log(LM_DEBUG);
-        throw ex.getBackendsErrorsEx();
-    }
-    catch (...) {
-        _EXCPT(ComponentErrors::UnexpectedExImpl,dummy,"SkarabImpl::setShift()");
-        dummy.log(LM_DEBUG);
-        throw dummy.getComponentErrorsEx();
-    }
-}
-
 char* SkarabImpl::getConfiguration() throw (CORBA::SystemException)
 {
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
@@ -955,16 +841,32 @@ CORBA::Boolean SkarabImpl::command(const char *cmd,CORBA::String_out answer) thr
     AUTO_TRACE("SkarabImpl::command()");
     IRA::CString out;
     bool res;
-    // this is a cheat....it forces the acquisition of the mutex before the parser. It works only because the parser has no async behaviour  configured
+    bool dmedCommand = false;
+    // Serialize the synchronous parser and both DIMED interfaces on the same lock.
     CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
     try {
-        m_parser->run(cmd,out);
+        // SimpleParser binds a command name to one arity. Keep the existing
+        // two-argument SRT parser, including its legacy wildcard semantics.
+        const std::string command(cmd ? cmd : "");
+        const std::string prefix = "setAttenuation=";
+        dmedCommand = line->usesDMed() && command.compare(0, prefix.size(), prefix) == 0;
+        if (dmedCommand) {
+            line->setDMedAttenuation(command.substr(prefix.size()));
+            out = "setAttenuation\\";
+        } else {
+            m_parser->run(cmd,out);
+        }
         res=true;
     }
     catch (ParserErrors::ParserErrorsExImpl &ex) {
         res=false;
     }
     catch (ACSErr::ACSbaseExImpl& ex) {
+        if (dmedCommand) {
+            IRA::CString detail;
+            SimpleParser::CFormatter<ACSErr::ACSbaseExImpl>::exceptionToUser(ex, detail);
+            out = IRA::CString("setAttenuation?") + detail;
+        }
         ex.log(LM_ERROR); // the errors resulting from the execution are logged here as stated in the documentation of CommandInterpreter interface, while the parser errors are never logged.
         res=false;
     }

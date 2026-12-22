@@ -19,8 +19,7 @@
 using namespace IRA;
 
 /**
- * This class is derived from template DevIO and it is used by the time property  of the TotalPower
- * component. 
+ * SKARAB frontend time converted to ACS ticks.
  * @author <a href=mailto:carlo.migoni@inaf.it>Carlo Migoni</a>,
  * Osservatorio Astronomico di Cagliari, Italia
 */
@@ -50,7 +49,7 @@ public:
 	*/
 	bool initializeValue()
 	{		
-		AUTO_TRACE("DevIOTime::DevIOTime()");		
+		AUTO_TRACE("DevIOTime::initializeValue()");
 		return false;
 	}
 	
@@ -72,10 +71,9 @@ public:
 			_ADD_BACKTRACE(ComponentErrors::PropertyErrorExImpl,dummy,E,"DevIOTime::read()");
 			dummy.setPropertyName("time");
 			dummy.setReason("Property could not be read");
-			//_IRA_LOGGUARD_LOG_EXCEPTION(m_logGuard,dummy,LM_DEBUG);
 			throw dummy;
 		} 				
-		timestamp=getTimeStamp();  //complition time
+		timestamp=getTimeStamp();
 		return m_val;
 	}
 	/**
@@ -90,7 +88,6 @@ public:
 private:
 	CSecureArea<CCommandLine>* m_pLink;
 	CORBA::ULongLong m_val;
-	//CLogGuard m_logGuard;
 };
 
 #endif /*_DEVIOTIME_H_*/

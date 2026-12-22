@@ -15,7 +15,6 @@
 #include <maciContainerServices.h>
 #include <ComponentErrors.h>
 #include <SkarabS.h>
-#include "Protocol.h"
 #include "Common.h"
 
 using namespace IRA;
@@ -30,11 +29,8 @@ using namespace IRA;
 class CConfiguration {
 public:	
 	typedef struct {
-		IRA::CString setupID;
 		long sections;
 		bool calSwitchEnabled;
-		CProtocol::TInputs inputPort[MAX_SECTION_NUMBER];
-		WORD inputPorts;
 		long beams;
 		long section_boards[MAX_SECTION_NUMBER];
 		Backends::TPolarization polarizations[MAX_SECTION_NUMBER];
@@ -162,7 +158,13 @@ public:
 	 */  
 	bool getSetupFromID(const IRA::CString setupID,TBackendSetup& setup) throw (ComponentErrors::CDBAccessExImpl);
 	
+    const IRA::CString& dmedAddress() const { return m_dmedAddress; }
+    WORD dmedPort() const { return m_dmedPort; }
+    bool dmedWritable() const { return m_dmedWritable; }
 private:
+    IRA::CString m_dmedAddress;
+    WORD m_dmedPort = 0;
+    bool m_dmedWritable = false;
 	WORD m_wPort;
 	IRA::CString m_sAddress;
 	DWORD m_dwCommandLineTimeout;
@@ -185,13 +187,8 @@ private:
 	 * This is the table used to load from the CDB the backend configurations 
 	*/
 	IRA::CDBTable* m_configurationTable;
-	/*
-	 * Parse the inputs string in order to extract and check the inputs port configuration for each board
-	 * @param conf input string
-	 * @param inputPort resulting port configuration
-	 * @param size dimension of the inputPort array
-	 */
-	bool getInputPorts(const IRA::CString& conf,CProtocol::TInputs* inputPort,WORD& size);
+    // Retain validation of the legacy port list. Receiver routing is fixed.
+    bool validInputPorts(const IRA::CString& ports) const;
 };
 
 #endif /*CONFIGURATION_H_*/

@@ -140,6 +140,26 @@ int main()
     });
     channel.close();
 
+    loopback([](ACE_SOCK_Stream& peer) {
+        writeLine(peer, greeting);
+        answer(peer, "?get-integration\r\n", "!get-integration,ok,9,0.036864\r\n");
+        answer(peer, "?get-ddcoffset\r\n", "!get-ddcoffset,ok,-2.5e-5\r\n");
+    }, [&](unsigned short port) {
+        open(port);
+        assert(!channel.legacySimulator());
+        const auto result = channel.exchange(Command::getIntegration(), timeout);
+        assert(result.accumulations == 9 && result.seconds == .036864);
+        const DiscosBackend::Message ddc(DiscosBackend::REQUEST, "get-ddcoffset");
+        assert(channel.exchange(ddc, timeout).ddcOffsetMHz == -2.5e-5);
+    });
+    loopback([](ACE_SOCK_Stream& peer) {
+        writeLine(peer, "!version,ok,1.2\r\n");
+    }, [&](unsigned short port) {
+        open(port);
+        assert(channel.legacySimulator());
+    });
+    channel.close();
+
     auto badReply = [&](DiscosBackend::Message request, std::string wire, Error::Kind kind) {
         loopback([&](ACE_SOCK_Stream& peer) {
             writeLine(peer, greeting);
@@ -150,6 +170,10 @@ int main()
             assert(!channel.connected());
         });
     };
+    for (const char* invalid : {"9", "9,0", "0,0.001", "-1,1", "4294967296,1", "2.5,1", "9,nan", "9,.04,2"})
+        badReply(Command::getIntegration(), std::string("!get-integration,ok,") + invalid + "\r\n", Error::Malformed);
+    badReply(DiscosBackend::Message(DiscosBackend::REQUEST, "get-ddcoffset"),
+             "!get-ddcoffset,ok,nan\r\n", Error::Malformed);
     for (const char* invalid : {".5", "1.", "1.2.3", "-1.0", "1.0000000x", "0.0", "1844674407370.9551616"})
         badReply(Command::time(), std::string("!time,ok,") + invalid + "\r\n", Error::Malformed);
     badReply(Command::status(), "!status,ok,1.2x,ok,0\r\n", Error::Malformed);

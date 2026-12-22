@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 protocol=../../../Libraries/DiscosBackendProtocol
 build=$(mktemp -d)
-trap 'rm -f "$build/test" "$build/state"; rmdir "$build"' EXIT
+trap 'rm -f "$build/test" "$build/state" "$build/dmed"; rmdir "$build"' EXIT
 "${CXX:-g++}" -std=c++14 -Wall -Wextra -I../include BackendStateTest.cpp -o "$build/state"
 "$build/state"
 ace_flags=()
@@ -15,3 +15,6 @@ fi
     "${ace_flags[@]}" CommandChannelTest.cpp ../src/CommandChannel.cpp \
     "$protocol/src/command.cpp" "$protocol/src/protocol.cpp" -lACE -o "$build/test"
 "$build/test"
+"${CXX:-g++}" -std=c++14 -Wall -Wextra -pthread -I../include \
+    "${ace_flags[@]}" DMedClientTest.cpp ../src/DMedClient.cpp -lACE -o "$build/dmed"
+"$build/dmed"

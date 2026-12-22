@@ -88,6 +88,19 @@ Reply decode(const std::string& line, DiscosBackend::Message request, size_t inp
                 throw Error(Error::Malformed, "invalid status or acquiring flag");
             result.acquiring = fields[2] == "1";
         }
+    } else if (name == "get-integration") {
+        if (fields.size() != 2 || fields[0].find_first_not_of("0123456789") != std::string::npos)
+            throw Error(Error::Malformed, "expected acc_len and effective seconds");
+        result.accumulations = number<std::uint32_t>(fields[0]);
+        result.seconds = number<double>(fields[1]);
+        if (!result.accumulations || !std::isfinite(result.seconds) || result.seconds <= 0)
+            throw Error(Error::Malformed, "invalid accumulation length or integration time");
+    } else if (name == "get-ddcoffset") {
+        if (fields.size() != 1)
+            throw Error(Error::Malformed, "expected one DDC residual in MHz");
+        result.ddcOffsetMHz = number<double>(fields[0]);
+        if (!std::isfinite(result.ddcOffsetMHz))
+            throw Error(Error::Malformed, "non-finite DDC residual in MHz");
     } else if (name == "get-tpi" || name == "get-rms") {
         if (!inputs || fields.size() != inputs)
             throw Error(Error::Malformed, "expected " + std::to_string(inputs) +
@@ -140,7 +153,7 @@ void Channel::open(const char* host, unsigned short port, unsigned long connectU
         const ACE_Time_Value timeout(connectUs / 1000000, connectUs % 1000000);
         if (connector.connect(socket, address, &timeout) < 0)
             throw transportError("connect", errno, Error::Connection);
-        receive(DiscosBackend::Command::version(), Clock::now() + std::chrono::microseconds(commandUs), 0);
+        version = receive(DiscosBackend::Command::version(), Clock::now() + std::chrono::microseconds(commandUs), 0).fields[0];
     } catch (...) {
         close();
         throw;

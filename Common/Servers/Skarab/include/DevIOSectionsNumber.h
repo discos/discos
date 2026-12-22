@@ -49,7 +49,7 @@ public:
 	*/
 	bool initializeValue()
 	{		
-		AUTO_TRACE("DevIOSectionsNumber::DevIOSectionsNumber()");		
+		AUTO_TRACE("DevIOSectionsNumber::initializeValue()");
 		return false;
 	}
 	
@@ -69,10 +69,9 @@ public:
 			_ADD_BACKTRACE(ComponentErrors::PropertyErrorExImpl,dummy,E,"DevIOSectionsNumber::read()");
 			dummy.setPropertyName("sectionsNumber");
 			dummy.setReason("Property could not be read");
-			//_IRA_LOGGUARD_LOG_EXCEPTION(m_logGuard,dummy,LM_DEBUG);
 			throw dummy;
 		} 	
-		timestamp=getTimeStamp();  //complition time
+		timestamp=getTimeStamp();
 		return m_val;
 	}
 	/**
@@ -87,7 +86,6 @@ public:
 private:
 	CSecureArea<CCommandLine>* m_pLink;
 	CORBA::Long m_val;
-	//CLogGuard m_logGuard;
 };
 
 

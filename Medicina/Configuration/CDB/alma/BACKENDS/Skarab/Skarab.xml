@@ -10,6 +10,8 @@
                sender_protocols="TCP=${HOST}:14000"
                IPAddress="192.167.189.91"
                Port="10001"
+               DMedSimulatorPort="0"
+               DMedWriteEnabled="0"
                CommandLineTimeout="900000000"
                ConnectTimeout="300000000"
                PropertyRefreshTime="1000000"

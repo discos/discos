@@ -74,6 +74,15 @@ int main()
     assert(!SkarabControl::standardLayout("SKARAB_1S", stokes));
     assert(!SkarabControl::standardLayout("SKARAB_35", stokes));
 
+    assert(SkarabControl::matchesMode("SKARAB_1", 1400, 2048));
+    assert(!SkarabControl::matchesMode("SKARAB_1", 1400, 32768));
+    assert(SkarabControl::matchesMode("SKARAB_23", 46.875, 32768));
+    assert(SkarabControl::matchesMode("SKARAB_34", 16, 65536));
+    assert(!SkarabControl::matchesMode("SKARAB_34", 16, 32768));
+    assert(SkarabControl::integrationMs(9, .036864, 16, 65536) == 37);
+    assert(SkarabControl::integrationMs(24, .000262144, 187.5, 2048) == 1);
+    assert(SkarabControl::integrationMs(0, .04, 16, 65536) == 0);
+    assert(SkarabControl::integrationMs(9, .04, 16, 65536) == 0);
     double start, rate;
     for (auto code : {"KKG", "KKC", "CCC", "CCCL"}) {
         assert(SkarabControl::spectralWindow(code, 1400, start, rate));

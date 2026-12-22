@@ -16,7 +16,6 @@
 #include <BackendsErrors.h>
 #include <SkarabS.h>
 #include <TotalPowerS.h>
-#include <GenericIFDistributorS.h>
 #include <ReceiversBossC.h>
 #include <SchedulerC.h>
 #include <string>
@@ -24,13 +23,12 @@
 #include <DiscosBackendProtocol>
 #include "Common.h"
 #include "CommandChannel.h"
+#include "DMedClient.h"
 #include "BackendState.h"
-//#include "Protocol.h"
 #include "Configuration.h"
 
 #define GAVINO "MANAGEMENT/Gavino"
 #define PALMIRO "MANAGEMENT/Palmiro"
-#define DUCEZIO "MANAGEMENT/Ducezio"
 
 using namespace maci;
 using namespace DiscosBackend;
@@ -44,442 +42,95 @@ using namespace std;
 */
 class CCommandLine
 {
-friend class CSenderThread;
 public:
-	/**
-	 * Constructor.
-	*/
-	CCommandLine(ContainerServices *service);
-	/**
-	 * Destructor
-	*/
-	virtual ~CCommandLine();
-	
-	/**
-     * Open the control connection and validate the version greeting.
-	 * This must be the first call before using any other function of this class.
-	 * @param config pointer to the component configuration data structure
-	 * @throw ComponentErrors::SocketError
-	 * 		  @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::ValidationErrorExImpl
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImpl
-	 * @throw BackendsErrors::NakExImpl
-	*/
-	void Init(CConfiguration *config);
-	
-	/**
-	 * Call this function to get the number of inputs
-	 * In this implementation the inputs number is the same of the number of section (SIMPLE_SECTION)
-	 */
-	//inline void getInputsNumber(long &in) const { in=m_sectionsNumber; }
-	inline void getInputsNumber(long &in) const { in=m_inputsNumber; }
-		
-	/**
-	 * Call this function to get the milliseconds of integration time
-	 */
-	void getIntegration(long &integr) const  { integr=m_integration;
-		/*resultingSampleRate(m_integration,m_commonSampleRate,integr)*/;
-	}
-	
-	/**
-	 * Call this function in order to get the start frequency value for each section. 
-	 */
-	void getFrequency(ACS::doubleSeq& freq) const;
-	void getFrequencyAttr(ACS::doubleSeq& freq) const;
-	
-	/**
-	 * Call this function in order to get the sample rate for each section. 
-	 */	
-	void getSampleRate(ACS::doubleSeq& sr) const;
-	
-	/**
-	 * Call this function in order to get the number of bins for each section. 
-	 */	
-	void getBins(ACS::longSeq& bins) const;
-	
-	/**
-	 * Call this function in order to get the polarization for each section. 
-	 */	
-	void getPolarization(ACS::longSeq& pol) const;
-	
-	/**
-	 * Call this function in order to get the component status back
-	 */
-	void getBackendStatus(DWORD& status);
-	
-	/**
-	 * Call this function in order to get the feed connected to each section.
-	 */
-	void getFeed(ACS::longSeq& feed) const;
-	void getFeedAttr(ACS::longSeq& feed) const;
+    explicit CCommandLine(ContainerServices *service);
+    virtual ~CCommandLine();
 
-	/**
-	 * Call this function in order to get the IF connected to each input.
-	 */	
-	void getIFs(ACS::longSeq& ifs) const;
-	
-	/**
-	 * Call this function in order to know which section an input is attached to.
-	 */
-	void getInputSection(ACS::longSeq& inpSection) const;
-	void getInputSectionAttr(ACS::longSeq& inpSection) const;
-	
-	/**
-	 * Call this function in order to get the last measure of the system temperature.
-	 */
-	void getTsys(ACS::doubleSeq& tsys) const;
-	
-	/**
-	 * Call this function in order to get the last measure of the Kelvin/Counts ratio.
-	 */
-	void getKCRatio(ACS::doubleSeq& ratio) const;
-		
-	/**
-	 * Call this function to know if the baceknd is busy or not. This function is remapped on the BUSY field of the backed status
-	 */
-	bool getIsBusy() const { return m_state.busy(); }
-	void setPointingSampling(bool sampling);
-    void requireIdleTransfer() const;
-    void requireSuspended() const;
-	void finishPointing();
-
-	/**
-	 * Call this function in order to get the attenuation values for each input.
-	 * @param att this is a sequence of double values that correspond to the attenuation for each analog input.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 */
-	void getAttenuation(ACS::doubleSeq& att) throw (ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,
-			BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ConnectionExImpl);
-	
-	void getAttenuationAttr(ACS::doubleSeq& att) throw (ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,
-			BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ConnectionExImpl);
-	/**
-	 * Call this function in order to get the current band width of each input.
-	 * @param bw this is a sequence of double values that correspond to the bandwidth of each analog input.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 */
-	void getBandWidth(ACS::doubleSeq& bw) throw (ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,
-			BackendsErrors::MalformedAnswerExImpl,BackendsErrors::ConnectionExImpl);
-	void getBandWidthAttr(ACS::doubleSeq& bw) const;
-	
-	/**
-	 * Call this function in order to get the time clock reported by the backend. 
-	 * @param tt backend time, as numebr of 100 ns from 1582-10-15 00:00:00
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 */
-	void getTime(ACS::Time& tt);
-	
-	/**
-	 * Call this function in order to set the time of the backend FPGA. The time will be set according to the local computer
-	 * time.
-	 @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 */
-	void setTime()  throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,
-			BackendsErrors::BackendBusyExImpl);
-	
-	/** Periodic status, clock and configuration check. */
-	void checkTime();
-	
-	/**
-	 * This method starts the calibration diode switching.
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @thorw ,ComponentErrors::NotAllowedExImpl
-	 * @param interleave this will control the switcing mode. An integer positive(N) will command the backend to produce N samples
-	 *               when the calibration diode is turned off and then one with the calibration diode turned on. A zero disable the switching
-	 *               (default), whilst a negative will not change the current configuration   
-	 */
-	void activateCalSwitching(const long& interleave);
-	
-	/**
-	 * This function must be called in order to change the integration time
-	 * @throw  (BackendsErrors::BackendBusyExImpl
-	 * @param integration new integration time in milliseconds. A negative value has no effect.
-	 */
-	void setIntegration(const long& integration);
-
-	/**
-	 * This methos will changes the current value of the <i>m_enabled</i> array.
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @param en new values sequence for the <i>m_enabled</i> elements. A value grater than zero correspond to a true,
-	 *                a zero match to a false, while a negative will keep the things unchanged.
-	 */ 
-	void setEnabled(const ACS::longSeq& en);
-	
-	/**
-	 * This function can be called in order to load an initial setup for the backend. Some parameter are fixed and cannot be changed during normal
-	 * operation. In order for this call to suceed the backend must be ready and not busy with other operation. This operation will also reset all configuration
-	 * to the defaults.
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @throw BackendsErrors::ConfigurationErrorExImpl
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImpl
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 * @throw BackendsErrors::NakExImpl
-	 * @param conf identifier of the configuration to be loaded
-	 */ 
-	void setup(const char *conf);
-	
-	void setTargetFileName(const char *conf);
-	
-    void sendTargetFileName();
-
-    void endSchedule();
-
-	/**
-	 * This function can be used to set up an input of the backend. The input is identified by its numeric value. If a configuration
-	 * parameter is negative the current value is not changed. Since the backend hardware does not support different sample rates
-	 * the last commanded sample rate is considered also for all other inputs.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw ComponentErrors::ValueOutOfRangeExImpl
-	 * @throw ComponentErrors::ValidationErrorExImpl
-	 * @throw BackendErrors::BackendBusyExImpl
-	 * @param inputId identifier of the input. If negative all the inputs are configured in one shot, otherwise 
-	 *    it must be between 0 and the number of inputs.
-	 * @param freq initial frequency of the input filter. This parameter is ignored. It is expected a negative, otherwise a warning message is logged.
-	 * @param bw bandwidth of the filter in MHz. .
-	 * @param feed feed identifier, this parameter is ignored. It is expected a negative, otherwise a warning message is logged.
-	 * @param pol polarization of the input, this is fixed by hardware and could not be changed so it is ignored. It is expected a negative, otherwise a warning message is logged.
-	 * @param sr new sample rate, the maximum allowed value is 0.001 MHz. 
-	 * @param bins number of bins of the input, it can only be 1, so it is ignored. It is expected a negative, otherwise a warning message is logged.
-	 */
-	void setConfiguration(const long& inputId,const double& freq,const double& bw,const long& feed,const long& pol, const double& sr,const long& bins);
-	
-	/**
-	 * This function will start an acquisition job. The job will be created suspended and requires an explicit
-	 * resum in order to begin the data flow. The backend will just connect to a specific socket.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw BackendErrors::BackendBusyExImpl
-	 */
-	void startDataAcquisition();
-
-	/**
-	 * This function will stop the current acquisition job. 
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw ComponentErrors::NotAllowedExImpl
-	 */	
-	void stopDataAcquisition();
-	
-	/**
-	 * This function will stop the current acquisition job without caring about the component or the backend status
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw ComponentErrors::NotAllowedExImpl
-	 */		
-	void stopDataAcquisitionForced() throw (BackendsErrors::ConnectionExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,ComponentErrors::NotAllowedExImpl);
-	
-	/**
-	 * This function will resume an acquisition job. This function will also check if the backend latency time is respected.
-	 * if the time between the invocation of this method and <i>startDataAcquisition</i> is lesser than the latency the execution
-	 * is suspended for the required time.  If the component is not suspended an exception is thrown.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw ComponentErrors::NotAllowedExImpl
-	 * @param startT epoch at which the acquisition is supposed to start
-	 * @return the epoch of the real expected start time.
-	 */
-	ACS::Time resumeDataAcquisition(const ACS::Time& startT);
-	
-	/**
-	 * This function will suspend the data acquisition job.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImpl
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw ComponentErrors::NotAllowedExImpl
-	 */
-	void suspendDataAcquisition();
-	
-	/**
-	 * Called to get a single measure of the total power for each in channel. The measure is done by the slow mode of the backend
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @param tpi this is a sequence (allocated by the caller) of at least N positions, where N is the number of channels. Each element
-	 *               of the vector cointains the total power of the corresponding channel.
-	 * @param  zero if true the returned measure refers to a backend configuration in which the signal is coming from the 50 Ohm input. In that
-	 *                 case the answer is delayed by an ammount of time that allows the signal to settled down.
-	 */ 
-	void getSample(ACS::doubleSeq& tpi,bool zero);
-	
-	/**
-	 * This a wrapper function of the <i>getSample()</i> method. In this case the sample correspond th the total power measurment in each channel.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @param tpi this is a sequence (allocated by the caller) of at least N positions, where N is the number of channels. Each element
-	 *               of the vector cointains the total power of the corresponding channel. 
-	 */ 
-	void getTpi(ACS::doubleSeq& tpi);
-
-	
-	void getRms(ACS::doubleSeq& rms);
-
-	void getKelvinCountsRatio(ACS::doubleSeq& kcr) const;
-
-	/**
-	 * This a wrapper function of the <i>getSample()</i> method. In this case the sample correspond the power measurment in each channel with full attenuation.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @param tpi this is a sequence (allocated by the caller) of at least N positions, where N is the number of channels. Each element
-	 *               of the vector cointains the total power of the corresponding channel. 
-	 */ 	
-	void getZero(ACS::doubleSeq& tpi);
-
-	
-	/**
-	 * Called to get the TPI measure when the attenuators are all in. Differently from <i>getSample()</i> it will return the counts returned
-	 * by the backend for the configured sample rate. The measure also is not normalized for the integration time.
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImp
-	 * @throw BackendsErrors::NakExImpl
-	 * @throw BackendsErrors::MalformedAnswerExImpl
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @param tpi array that contains for each element the tpi value for any input channel.
-	 */
-	void getZeroTPI(DWORD *tpi) throw (ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl,
-			ComponentErrors::SocketErrorExImpl,BackendsErrors::NakExImpl,BackendsErrors::MalformedAnswerExImpl,
-			BackendsErrors::BackendBusyExImpl);
-	
-	/**
-	 * Called to configure the attenuation level for each input of the backend.
-	 *  @throw BackendsErrors::BackendBusyExImpl
-	 *  @throw ComponentErrors::ValidationErrorExImpl
-	 *  @throw ComponentErrors::ValueOutofRangeExImpl
-	 *  @throw BackendsErrors::NakExImpl,
-	 *	@throw ComponentErrors::SocketErrorExImpl
-	 *		 @arg \c ComponentErrors::IRALibraryResource
-	 *	@throw ComponentErrors::TimeoutExImpl
-	 *	@throw BackendsErrors::ConnectionExImpl
-	 * @param identifier of the input.
-	 * @param attenuation new input level. It must lay between 0 and 15. A negative will keep the previous value;
-	 */
-	void setAttenuation(const long&inputId, const double& attenuation);
-	
-    /**
-	 * Called to configure a range where compute a Tsys.
-	 * @throw BackendsErrors::BackendBusyExImpl
-	 * @throw ComponentErrors::ValidationErrorExImpl
-	 * @throw ComponentErrors::ValueOutofRangeExImpl
-	 * @throw BackendsErrors::NakExImpl,
-	 * @throw ComponentErrors::SocketErrorExImpl
-	 * @arg \c ComponentErrors::IRALibraryResource
-	 * @throw ComponentErrors::TimeoutExImpl
-	 * @throw BackendsErrors::ConnectionExImpl
-	 * @param starting frequency
-	 * @param bandwidth range;
-	 */
-	void setTsysRange(const double& freq, const double& bw)  throw (BackendsErrors::BackendBusyExImpl,ComponentErrors::ValidationErrorExImpl,ComponentErrors::ValueOutofRangeExImpl,BackendsErrors::NakExImpl,
-			ComponentErrors::SocketErrorExImpl,ComponentErrors::TimeoutExImpl,BackendsErrors::ConnectionExImpl);
-
+    /** Verify the frontend greeting and acquire the station services. */
+    void Init(CConfiguration *config);
+    /** Load a named profile for the current receiver and verify the applied settings. */
+    void setup(const char *conf);
+    char* getConfiguration();
+    char* getCommProtVersion();
+    void requireInitialized(bool allowReselection = false);
     void backendPark();
-
     void freezeCalibration();
 
-	/**
-	 * Called by the component to fill the <i>Backends::TMainHeader</i> with the proper informations.
-	 * @param bkd the stucture that contains the required information.
-	 */
-    void requireInitialized(bool allowReselection = false);
-	void fillMainHeader(Backends::TMainHeader& bkd);
-	
-	/**
-	 * Called to fill the sequence of the <i>Backends:channelHeader</i> with the proper information. Only the enabled channel
-	 * are reported.
-	 * @param chHr pointer to a (caller allocated) vector that will contains the information section by section
-	 * @param size size of the input vector, used to avoid to exceed the vector limits
-	 */
-	void fillChannelHeader(Backends::TSectionHeader *chHr,const long& size);
-	
-	/**
-	 * Called by the implementation of the interface to inform the component of the last tsys measurement and the Kelvin/counts ratio.
-	 * @param tsys sequence of doubles with the tsys for each input.
-	 * @param ration ratio between Kelvin and counts as determined during the last tsys measurement
-	 */
-	void saveTsys(const ACS::doubleSeq& tsys,const ACS::doubleSeq& ratio);
-	
-	/**
-	 * return the array  that contains the mapping of sections over boards.
-	 */
-	long *boardsMapping() { return m_boards; }
+    /** Retune the IF on all FPGAs. The section must exist and nonnegative
+     *  layout parameters must match its current profile and feed selection. */
+    void setConfiguration(const long& inputId, const double& freq, const double& bw,
+                          const long& feed, const long& pol, const double& sr, const long& bins);
+    /** Select a pair of feeds in order. Repeat an ID for one feed, or use 7,7 for all KKG feeds. */
+    void setEnabled(const ACS::longSeq& en);
+    /** Request 5..1000 ms. The property reports effective integer milliseconds. */
+    void setIntegration(const long& integration);
+    void getIntegration(long& milliseconds) const { milliseconds = m_integration; }
+    void activateCalSwitching(const long& interleave);
 
-	long sectionNumber() { return m_sectionsNumber; }
+    // Input vectors contain IF0 then IF1 for each selected feed.
+    void getInputsNumber(long& inputs) const { inputs = m_inputsNumber; }
+    void getFrequency(ACS::doubleSeq& freq) const;
+    void getBandWidth(ACS::doubleSeq& bw);
+    void getFeed(ACS::longSeq& feed) const;
+    void getIFs(ACS::longSeq& ifs) const;
+    void getInputSection(ACS::longSeq& inpSection) const;
 
-	/**
-	 * Computes the resulting integration time considering the sample rate and the integration time.
-	 * @param integration current integration time (msec)
-	 * @param sr current sample rate (MHz)
-	 * @param result integration time resulting from the two parameters
-	 * @return true if the resulting integration has to be rounded to match the two input parameters
-	 */
-	static bool resultingSampleRate(const long& integration,const double& sr,long& result);
+    // Full Stokes combines each pair of inputs into one spectral section.
+    long sectionNumber() const { return m_sectionsNumber; }
+    void getFrequencyAttr(ACS::doubleSeq& freq) const;
+    void getBandWidthAttr(ACS::doubleSeq& bw) const;
+    void getFeedAttr(ACS::longSeq& feed) const;
+    void getSampleRate(ACS::doubleSeq& sr) const;
+    void getBins(ACS::longSeq& bins) const;
+    void getPolarization(ACS::longSeq& pol) const;
 
-	//int getConfiguration(char* configuration);
-	char* getConfiguration();
+    /** Set one logical input via TotalPower at SRT or DIMED board 8 at Medicina. */
+    void setAttenuation(const long& inputId, const double& attenuation);
+    bool usesDMed() const { return m_med; }
+    /** Parse the Medicina command forms for one or both IFs of feed 0. */
+    void setDMedAttenuation(const std::string& args);
+    /** Return cached input levels in selection order. Unknown DIMED levels raise an error. */
+    void getAttenuation(ACS::doubleSeq& att);
 
-	char* getCommProtVersion();
+    void getTpi(ACS::doubleSeq& tpi);
+    void getRms(ACS::doubleSeq& rms);
+    /** Return a zero reference for each input after validating a complete TPI reply. */
+    void getZero(ACS::doubleSeq& tpi);
+    void setTsysRange(const double& freq, const double& bw);
+    void saveTsys(const ACS::doubleSeq& tsys, const ACS::doubleSeq& ratio);
+    void getTsys(ACS::doubleSeq& tsys) const;
+    void getKCRatio(ACS::doubleSeq& ratio) const;
 
-    IRA::CString m_targetFileName;
+    void getBackendStatus(DWORD& status);
+    bool getIsBusy() const { return m_state.busy(); }
+    /** Report frontend time in ACS ticks since 1582-10-15. */
+    void getTime(ACS::Time& tt);
+    /** Check the externally disciplined clock and report out-of-tolerance time. */
+    void setTime();
+    /** Periodic status, clock and configuration check. */
+    void checkTime();
+
+    /** Revalidate the receiver, profile and readbacks before building a header. */
+    void verifyHeader();
+    void fillMainHeader(Backends::TMainHeader& bkd);
+    void fillChannelHeader(Backends::TSectionHeader *chHr, const long& size);
+    void requireIdleTransfer() const;
+    void requireSuspended() const;
+    /** Prepare a suspended transfer for the current recorder. */
+    void startDataAcquisition();
+    void resumeDataAcquisition();
+    void suspendDataAcquisition();
+    void stopDataAcquisition();
+    void setPointingSampling(bool sampling);
+    void finishPointing();
+    void setTargetFileName(const char *fileName);
+    void sendTargetFileName();
+    void endSchedule();
 
 private:
 
     ContainerServices* m_services;
     Backends::TotalPower_var m_totalPower;
-    //Receivers::GenericIFDistributor_var m_ifDistributor;
     /** This is the reference to the receiver boss component */
     Receivers::ReceiversBoss_var m_receiversBoss;
     Management::Scheduler_var m_Scheduler;
@@ -488,154 +139,44 @@ private:
     using Transfer = SkarabControl::BackendState::Transfer;
     SkarabControl::BackendState m_state;
     SkarabControl::Channel m_channel;
+    bool m_med = false;
+    bool m_levelsValid = false;
+    void updateDMed(const SkarabControl::DMedChange* change = nullptr);
+    std::string receiverCode();
+    void verifyReceiver();
+    void refreshIntegration(long requested, unsigned long limitUs = 0);
+    void logDdcOffset();
+    bool m_customFrequency = false;
+    double m_effectiveSeconds = 0;
+    long m_requestedMs = 0;
     std::string m_activeSetup;
     std::string m_frontendState;
     bool m_stopConfirmed = false;
     bool m_verifySetup = false;
-	/** Component configuration data */
-	CConfiguration *m_configuration;
-	/** 
-	 * attenuator value for each backend input
-	*/
-	double m_attenuation[MAX_SECTION_NUMBER];
-	/**
-	 *  bandwidth value for each backend input
-	 */
-	double m_bandWidth[MAX_SECTION_NUMBER];
-	/**
-	 * frequency value for each backend input
-	 */
-	double m_frequency[MAX_SECTION_NUMBER];
-	/**
-	 * the sample rate associated to each input
-	 */
-	double m_sampleRate[MAX_SECTION_NUMBER];
-	/**
-	 * The sample rate currently configured in the backend, given as sample period in milliseconds
-	 */
-	long m_currentSampleRate;
-	/**
-	 * Since the backend is not capable to have different sample rate this is used for common
-	 */
-	double m_commonSampleRate;
-	/**
-	 * allows to link a section to its proper board number
-	 */
-	long m_boards[MAX_SECTION_NUMBER];
+    CConfiguration *m_configuration;
+    IRA::CString m_targetFileName;
 
-	/**
-	 * Allows to link a board number to its section
-	 */
-	long m_sections[MAX_BOARDS_NUMBER];
-	/**
-	 * the polarization of each backend input 
-	 */
-	Backends::TPolarization m_polarization[MAX_SECTION_NUMBER];
-	/**
-	 * the number of bins that each input will deliver
-	 */
-	long m_bins[MAX_SECTION_NUMBER];
-	/**
-	 * input type for each backend section
-	 */
-	//CProtocol::TInputs m_input[MAX_SECTION_NUMBER];
-	/**
-	 * Indicates if the input is enabled or not. A disabled input will not produce output data
-	 */
-	bool m_enabled[MAX_SECTION_NUMBER];
-	/**
-	 * indicates the feed  number the input is connected to. Configuration dependent
-	 */
-	long m_feedNumber[MAX_SECTION_NUMBER];
-	/**
-	 * Indicates the if number (relative to the feed) the input is attached to.
-	 */
-	long m_ifNumber[MAX_SECTION_NUMBER];
-	/**
-	 * indicates which section the input belongs to.
-	 */
-	long m_inputSection[MAX_SECTION_NUMBER];
-	/**
-	 * input type for the initial configuration
-	 */
-	//CProtocol::TInputs m_defaultInput[MAX_BOARDS_NUMBER];
-	WORD m_defaultInputSize;
-	/**
-	 * millisecond of integration
-	 */
-	long m_integration = 0;
-	/**
-	 * reports for the number of inputs, for this implementation it happens that number of inputs is equal to the number of sections.
-	 */
-	long m_sectionsNumber;
-	
-	/**
-	 * reports the number of beams (in the current configuration) that the backend deal with
-	 */
-	long m_beams;
-	
-	/**
-	 * if true indicates that the connected receiver supports the fast calibration mark switching. It can only be changed
-	 * by selecting a configuration (@sa <i>initializeConfiguration()</i>
-	 */
-	bool m_calSwitchingEnabled;
-	
-	/**
-	 * reports the size of the samples in the current configuration
-	 */
-	long m_sampleSize;
-	/**
-	 * Represents the period of the cal diode switching, expressed as multiple of the sample period.
-	 * 0 means the switching is disable, 1 means that the cal diode is switched every sample period
-	 */
-	long m_calPeriod;
-	/**
-	 * The configuration of the integration time when a tpi measure is done is required the first time this measure is done and every time the integration time changes. It is also required
-	 * when the backend has started and completed an acquisition job. This flag keep track of when the initialization must be done (true).
-	 */
-	bool m_setTpiIntegration;
-	/**
-	 * Name of the host that run the component
-	*/
-	IRA::CString m_hostName;
-	/**
-	 * IP address of the host that run the component
-	*/	
-	IRA::CString m_hostAddress;
-	
-	/**
-	 * It stores the last available tsys measurement
-	 */
-	double m_tsys[MAX_SECTION_NUMBER];
-	
-	/**
-	 * It stores the last available ration Kelvin/counts
-	 */
-	double m_KCratio[MAX_SECTION_NUMBER];
-	
-	/**
-	 * It stores the last available total power measurement
-	 */
-	//double m_tpi[MAX_SECTION_NUMBER];
-	
-	/**
-	 * It stores the last measure of zero TPI
-	 */
-	double m_tpiZero[MAX_SECTION_NUMBER];
-
+    // Attenuations are indexed by physical feed/IF. Spectral settings are
+    // common to all boards, while calibration follows logical input order.
+    double m_attenuation[MAX_SECTION_NUMBER];
+    double m_bandWidth[MAX_SECTION_NUMBER];
+    double m_frequency[MAX_SECTION_NUMBER];
+    double m_sampleRate[MAX_SECTION_NUMBER];
+    Backends::TPolarization m_polarization[MAX_SECTION_NUMBER];
+    long m_bins[MAX_SECTION_NUMBER];
+    long m_feedNumber[MAX_SECTION_NUMBER];
+    long m_ifNumber[MAX_SECTION_NUMBER];
+    long m_inputSection[MAX_SECTION_NUMBER];
+    long m_integration = 0;
+    long m_sectionsNumber;
     long m_inputsNumber;
-    long m_inputsNumberTP;
-
-    double m_filter;
-
-	double m_TsysRange_freq;
+    bool m_calSwitchingEnabled;
+    double m_tsys[MAX_SECTION_NUMBER];
+    double m_KCratio[MAX_SECTION_NUMBER];
+    double m_TsysRange_freq;
     double m_TsysRange_bw;
 
-	/**
-	 * Pointer to the configuration table, every record of the table stores a possible backend setup.
-	 */
-	IRA::CDBTable * m_configTable;
-	
+    void getSample(ACS::doubleSeq& tpi, bool zero);
     void initializeConfiguration(const CConfiguration::TBackendSetup& setup,
                                  double start, double sampleRate);
 
@@ -654,15 +195,9 @@ private:
     SkarabControl::Reply sendBackendCommand(Message request, unsigned long limitUs = 0);
 
     bool m_SkarabInitialized;
-
     bool m_stokes;
-
     long m_configuredInputs = 0;
-
     IRA::CString m_recstr;
-    ACS::ROstring_var m_receiverRef;
-	CORBA::String_var m_receiver;
-	
 };
 
 #endif /*_COMMANDLINE_H_*/

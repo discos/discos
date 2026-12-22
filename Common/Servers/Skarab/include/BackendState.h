@@ -3,6 +3,8 @@
 
 #include <cstdint>
 #include <limits>
+#include <cmath>
+#include <algorithm>
 #include <string>
 
 namespace SkarabControl {
@@ -71,6 +73,31 @@ inline bool standardLayout(const std::string& name, bool& stokes)
         }
     }
     return false;
+}
+
+// The named modes determine firmware and accumulator size on all FPGAs.
+inline bool matchesMode(const std::string& name, double bandwidth, long bins)
+{
+    static const double widths[] = {1400, 1400, 1400, 1400, 750, 640, 512, 375, 320, 256,
+        187.5, 160, 128, 93.75, 80, 64, 46.875, 40, 32, 23.4375, 20, 16};
+    for (int id = 1; id <= 34; ++id) {
+        if (name != "SKARAB_" + std::to_string(id)) continue;
+        const int index = id <= 10 ? id - 1 : 10 + (id - 11) / 2;
+        const long channels = id <= 2 ? 2048 : (id >= 12 && id % 2 == 0 ? 65536 : 32768);
+        return bandwidth == widths[index] && bins == channels;
+    }
+    return false;
+}
+
+// get-integration is in seconds, while the ACS property and NO_DATA header
+// are integer milliseconds. Zero is reserved for the pointing transfer.
+inline long integrationMs(std::uint32_t count, double seconds, double bandwidth, long bins)
+{
+    if (!count || !(bandwidth > 0) || bins <= 0 || !std::isfinite(seconds) ||
+        seconds <= 0 || seconds > 2147483.647) return 0;
+    const double expected = double(count) * bins / (bandwidth * 1e6);
+    if (std::abs(seconds - expected) > std::max(1e-12, expected * 1e-9)) return 0;
+    return std::max(1L, std::lround(1000 * seconds));
 }
 
 // Named modes use real sampling in bypass and complex sampling after decimation.

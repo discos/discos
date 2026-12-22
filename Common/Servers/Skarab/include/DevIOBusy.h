@@ -19,8 +19,7 @@
 using namespace IRA;
 
 /**
- * This class is derived from template DevIO and it is used by the busy property  of the TotalPower
- * component. 
+ * SKARAB is busy while acquiring or holding a prepared transfer.
  * @author <a href=mailto:carlo.migoni@inaf.it>Carlo Migoni</a>,
  * Osservatorio Astronomico di Cagliari, Italia
 */
@@ -50,7 +49,7 @@ public:
 	*/
 	bool initializeValue()
 	{		
-		AUTO_TRACE("DevIOBusy::initializaValue()");		
+		AUTO_TRACE("DevIOBusy::initializeValue()");
 		return false;
 	}
 	
@@ -75,10 +74,9 @@ public:
 			_ADD_BACKTRACE(ComponentErrors::PropertyErrorExImpl,dummy,E,"DevIOBusy::read()");
 			dummy.setPropertyName("busy");
 			dummy.setReason("Property could not be read");
-			//_IRA_LOGGUARD_LOG_EXCEPTION(m_logGuard,dummy,LM_DEBUG);
 			throw dummy;
 		} 	
-		timestamp=getTimeStamp();  //complition time
+		timestamp=getTimeStamp();
 		return m_val;
 	}
 	/**
@@ -93,7 +91,6 @@ public:
 private:
 	CSecureArea<CCommandLine>* m_pLink;
 	Management::TBoolean m_val;
-	//CLogGuard m_logGuard;
 };
 
 
