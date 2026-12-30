@@ -14,7 +14,8 @@
 #include <acsThread.h>
 #include <BackendsDefinitionsC.h>
 #include <IRA>
-#include <ace/SOCK_Stream.h>
+#include "CommandChannel.h"
+#include "Calibration.h"
 #include <atomic>
 #include <mutex>
 #include <vector>
@@ -41,7 +42,8 @@ public:
     virtual void runLoop();
 
     /** Publish the selected feed header and remember its IF order. */
-    void preparePointing(const Backends::TMainHeader& header, const Backends::TSectionHeader* sections);
+    void preparePointing(const Backends::TMainHeader& header, const Backends::TSectionHeader* sections,
+                         const SkarabControl::PointingScale& scale);
     void startPointing(ACS::Time startTime);
     void stopPointing();
 
@@ -49,8 +51,8 @@ private:
     SkarabImpl *m_sender;
     CConfiguration *m_configuration;
     std::mutex m_pointingMutex;
-    ACE_SOCK_Stream m_pointingSocket;
-    long m_pointingFeed;
+    SkarabControl::Channel m_pointingSocket;
+    SkarabControl::PointingScale m_scale;
     std::vector<long> m_pointingIFs;
     std::atomic<bool> m_pointingActive;
     ACS::Time m_pointingStartTime;

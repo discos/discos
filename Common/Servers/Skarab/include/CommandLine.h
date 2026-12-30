@@ -25,6 +25,8 @@
 #include "CommandChannel.h"
 #include "DMedClient.h"
 #include "BackendState.h"
+#include "ReceiverWindow.h"
+#include "Calibration.h"
 #include "Configuration.h"
 
 #define GAVINO "MANAGEMENT/Gavino"
@@ -99,7 +101,8 @@ public:
     void setTsysRange(const double& freq, const double& bw);
     void saveTsys(const ACS::doubleSeq& tsys, const ACS::doubleSeq& ratio);
     void getTsys(ACS::doubleSeq& tsys) const;
-    void getKCRatio(ACS::doubleSeq& ratio) const;
+    SkarabControl::PointingScale prepareScale();
+    void verifyPointing();
 
     void getBackendStatus(DWORD& status);
     bool getIsBusy() const { return m_state.busy(); }
@@ -144,6 +147,11 @@ private:
     void updateDMed(const SkarabControl::DMedChange* change = nullptr);
     std::string receiverCode();
     void verifyReceiver();
+    void logWindow(const SkarabControl::ReceiverBand& band, double first, double width, bool manual);
+    void checkReceiverBands(const SkarabControl::ReceiverBand& band, bool initializing);
+    double m_receiverLO[MAX_SECTION_NUMBER] = {};
+    bool m_confirmed[MAX_SECTION_NUMBER] = {};
+    void observeLevel(long physical, double level, bool confirmed);
     void refreshIntegration(long requested, unsigned long limitUs = 0);
     void logDdcOffset();
     bool m_customFrequency = false;
@@ -157,24 +165,19 @@ private:
     IRA::CString m_targetFileName;
 
     // Attenuations are indexed by physical feed/IF. Spectral settings are
-    // common to all boards, while calibration follows logical input order.
+    // common to all boards. Calibration follows the same physical mapping.
     double m_attenuation[MAX_SECTION_NUMBER];
     double m_bandWidth[MAX_SECTION_NUMBER];
     double m_frequency[MAX_SECTION_NUMBER];
     double m_sampleRate[MAX_SECTION_NUMBER];
     Backends::TPolarization m_polarization[MAX_SECTION_NUMBER];
     long m_bins[MAX_SECTION_NUMBER];
-    long m_feedNumber[MAX_SECTION_NUMBER];
-    long m_ifNumber[MAX_SECTION_NUMBER];
-    long m_inputSection[MAX_SECTION_NUMBER];
+    SkarabControl::FeedSelection m_selection{7, 7};
     long m_integration = 0;
     long m_sectionsNumber;
     long m_inputsNumber;
     bool m_calSwitchingEnabled;
-    double m_tsys[MAX_SECTION_NUMBER];
-    double m_KCratio[MAX_SECTION_NUMBER];
-    double m_TsysRange_freq;
-    double m_TsysRange_bw;
+    SkarabControl::Calibration m_calibration;
 
     void getSample(ACS::doubleSeq& tpi, bool zero);
     void initializeConfiguration(const CConfiguration::TBackendSetup& setup,
@@ -186,8 +189,6 @@ private:
     void selectInputs(SkarabControl::FeedSelection selection);
     void loadAttenuations();
     long firstInput(long section) const { return m_stokes ? 2 * section : section; }
-    // Cache by physical feed/IF so changing the selection never moves a level.
-    long attenuationIndex(long input) const { return 2 * m_feedNumber[input] + m_ifNumber[input]; }
     void stopSubscan();
     void invalidateConfiguration();
     void checkIdle();

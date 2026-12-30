@@ -113,6 +113,21 @@ int main()
     });
     channel.close();
 
+    for (bool legacy : {false, true}) {
+        loopback([&](ACE_SOCK_Stream& peer) {
+            writeLine(peer, legacy ? "!version,ok,1.2\r\n" : greeting);
+            answer(peer, "?get-calibration-data,6\r\n", legacy ?
+                   "!get-calibration-data,ok,1600,1610\r\n" :
+                   "!get-calibration-data,ok,17973318128329548,1600,1610\r\n");
+        }, [&](unsigned short port) {
+            open(port);
+            const auto response = channel.exchange(Command::getCalibrationData(6), timeout);
+            assert(response.samples == std::vector<double>({1600, 1610}));
+            assert(response.unixTicks == (legacy ? 0 : 17973318128329548ULL));
+        });
+        channel.close();
+    }
+
     // Before set-enable and after end-schedule the frontend returns all
     // configured boards. Nodding must preserve feed order and IF adjacency.
     loopback([](ACE_SOCK_Stream& peer) {
@@ -181,6 +196,15 @@ int main()
     badReply(Command::status(), "!status,ok,100,ready,abc\r\n", Error::Malformed);
     badReply(Command::getRms(), "!get-rms,ok,1,2x\r\n", Error::Malformed);
     badReply(Command::getRms(), "!get-rms,ok,1,nan\r\n", Error::Malformed);
+    for (auto fields : {"1", "1,2,3", "1,", ",2", "1,,2", "1,nan", "inf,1", "-1,2", "1,2,"}) {
+        badReply(Command::getTpi(), std::string("!get-tpi,ok,") + fields + "\r\n", Error::Malformed);
+        badReply(Command::getRms(), std::string("!get-rms,ok,") + fields + "\r\n", Error::Malformed);
+    }
+    for (auto fields : {"10,20", "17973318128329548,10", "0,1,2", "1.1,1,2", "1,1,-1",
+                        "1,nan,3", "1,inf,2", "2,3,", "1,2,3,4"})
+        badReply(Command::getCalibrationData(0), std::string("!get-calibration-data,ok,") +
+                 fields + "\r\n", Error::Malformed);
+    badReply(Command::getTpi(), "!get-tpi,ok,1,2", Error::Connection);
     badReply(Command::getTpi(), "!get-tpi,ok,1\r\n", Error::Malformed);
     badReply(Command::getTpi(), "!get-tpi,ok,1,2,3\r\n", Error::Malformed);
     badReply(Command::getTpi(), "!get-tpi,ok,-1,2\r\n", Error::Malformed);

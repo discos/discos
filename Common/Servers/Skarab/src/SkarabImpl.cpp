@@ -307,7 +307,7 @@ void SkarabImpl::sendHeader() throw (CORBA::SystemException, BackendsErrors::Bac
             chHeader[section].inputs = 1;
         }
         try {
-            m_senderThread->preparePointing(header, chHeader);
+            m_senderThread->preparePointing(header, chHeader, line->prepareScale());
             line->startDataAcquisition();
         }
         catch (ACSErr::ACSbaseExImpl& ex) {
@@ -426,8 +426,7 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
         bool started = false;
         try {
             CSecAreaResourceWrapper<CCommandLine> line=m_commandLine->Get();
-            line->requireSuspended();
-            line->requireInitialized();
+            line->verifyPointing();
             m_senderThread->setSleepTime(1000000); // 100 ms in ACS ticks
             m_senderThread->startPointing(startTime);
             started = true;
@@ -438,6 +437,12 @@ void SkarabImpl::sendData(ACS::Time startTime) throw (CORBA::SystemException, Ba
             if (started) m_senderThread->stopPointing();
             _ADD_BACKTRACE(BackendsErrors::TXErrorExImpl, impl, ex, "SkarabImpl::sendData()");
             impl.setDetails("Cannot start polling SKARAB pointing samples");
+            throw impl.getBackendsErrorsEx();
+        }
+        catch (const std::exception& ex) {
+            if (started) m_senderThread->stopPointing();
+            _EXCPT(BackendsErrors::TXErrorExImpl, impl, "SkarabImpl::sendData()");
+            impl.setDetails(ex.what());
             throw impl.getBackendsErrorsEx();
         }
         return;

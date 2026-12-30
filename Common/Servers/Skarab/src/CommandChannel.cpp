@@ -55,7 +55,7 @@ std::uint64_t parseUnixTicks(const std::string& field)
     return ticks;
 }
 
-Reply decode(const std::string& line, DiscosBackend::Message request, size_t inputs)
+Reply decode(const std::string& line, DiscosBackend::Message request, size_t inputs, bool legacy)
 {
     if (line.empty() || line[0] != '!') throw Error(Error::Malformed, "expected a reply");
     // The shared Message constructor strips one trailing byte when terminator=true.
@@ -101,11 +101,20 @@ Reply decode(const std::string& line, DiscosBackend::Message request, size_t inp
         result.ddcOffsetMHz = number<double>(fields[0]);
         if (!std::isfinite(result.ddcOffsetMHz))
             throw Error(Error::Malformed, "non-finite DDC residual in MHz");
-    } else if (name == "get-tpi" || name == "get-rms") {
-        if (!inputs || fields.size() != inputs)
+    } else if (name == "get-tpi" || name == "get-rms" || name == "get-calibration-data") {
+        const bool pointing = name == "get-calibration-data";
+        const size_t first = pointing && !legacy ? 1 : 0;
+        if (pointing) inputs = 2;
+        if (!inputs || fields.size() != inputs + first)
             throw Error(Error::Malformed, "expected " + std::to_string(inputs) +
-                        " samples, got " + std::to_string(fields.size()));
-        for (const auto& field : fields) {
+                        " samples, got " + std::to_string(fields.size()) + " fields");
+        if (first) {
+            if (fields[0].find_first_not_of("0123456789") != std::string::npos)
+                throw Error(Error::Malformed, "expected Unix ticks before pointing powers");
+            result.unixTicks = parseUnixTicks(fields[0]);
+        }
+        for (size_t i = first; i < fields.size(); ++i) {
+            const auto& field = fields[i];
             const double value = number<double>(field);
             if (!std::isfinite(value) || value < 0)
                 throw Error(Error::Malformed, "invalid power or RMS: " + field);
@@ -133,7 +142,7 @@ Reply Channel::receive(DiscosBackend::Message request, Clock::time_point deadlin
         line += ch;
         if (ch == '\n') {
             try {
-                return decode(line, request, inputs);
+                return decode(line, request, inputs, legacySimulator());
             } catch (const DiscosBackend::BackendProtocolError& ex) {
                 throw Error(Error::Malformed, ex.what());
             }

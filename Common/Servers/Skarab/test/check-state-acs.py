@@ -11,7 +11,7 @@ def read(backend, name):
     return value
 
 
-def check(backend, expected):
+def check(backend, expected, xxp=False):
     status = read(backend, "status")
     busy = read(backend, "busy")
     clock = read(backend, "time")
@@ -38,7 +38,7 @@ def check(backend, expected):
     pol = list(read(backend, "polarization"))
     if pol == [2] * (inputs // 2):
         expected_sections = inputs // 2
-    elif pol == [0, 1] * (inputs // 2):
+    elif pol == ([1, 0] if xxp else [0, 1]) * (inputs // 2):
         expected_sections = inputs
     else:
         raise RuntimeError("Unexpected polarization layout {}".format(pol))
@@ -61,6 +61,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("feeds", type=int, nargs="*")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--xxp", action="store_true", help="expect IF0 RCP and IF1 LCP")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
@@ -72,7 +73,7 @@ def main():
         for index in range(args.repeat):
             if index:
                 time.sleep(1)
-            check(backend, args.feeds)
+            check(backend, args.feeds, args.xxp)
     finally:
         client.releaseComponent(name)
 

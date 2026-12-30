@@ -29,6 +29,12 @@ struct BackendState {
         selectionUnknown = false;
     }
 
+    void connectionLost() {
+        commandError = true;
+        // Neither status nor get-configuration reports the order of the feeds.
+        if (enabledSession) selectionUnknown = true;
+    }
+
     void ended() {
         acquiring = enabledSession = selectionUnknown = false;
         transfer = Transfer::Idle;
@@ -100,31 +106,6 @@ inline long integrationMs(std::uint32_t count, double seconds, double bandwidth,
     return std::max(1L, std::lround(1000 * seconds));
 }
 
-// Named modes use real sampling in bypass and complex sampling after decimation.
-// IF centers include the station's 0..1400 MHz SKARAB input filter.
-inline bool spectralWindow(const std::string& receiver, double bandwidth,
-                           double& start, double& sampleRate)
-{
-    if (bandwidth == 1400.0) {
-        start = 0.0;
-        sampleRate = 2800.0;
-        return true;
-    }
-    double center;
-    if (receiver == "KKG" || receiver == "CCB" || receiver == "CCG" || receiver == "KKC")
-        center = 750.0;
-    else if (receiver == "CCC" || receiver == "CHC" || receiver == "XXP")
-        center = 500.0;
-    else if (receiver == "CCCL" || receiver == "CHCL")
-        center = 175.0;
-    else
-        return false;
-    // Keep the frontend's centered window even if it exceeds the usable IF.
-    start = center - bandwidth / 2.0;
-    sampleRate = bandwidth;
-    return true;
-}
-
 // Logical ADC order is independent of the number of spectral products.
 struct FeedSelection {
     long first, second;
@@ -139,6 +120,9 @@ struct FeedSelection {
                first < configured / 2 && second < configured / 2;
     }
     long feed(long i) const { return all() ? i / 2 : (i < 2 ? first : second); }
+    long chain(long i) const { return i % 2; }
+    long physical(long i) const { return 2 * feed(i) + chain(i); }
+    long pointingFeed() const { return all() || second == 0 ? 0 : first; }
     long section(long i, bool stokes) const { return stokes ? i / 2 : i; }
 };
 
