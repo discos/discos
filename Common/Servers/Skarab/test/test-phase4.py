@@ -30,22 +30,53 @@ class Phase4(unittest.TestCase):
             self.request("set-receiver," + code)
             self.request("set-configuration,SKARAB_34")
             self.assertEqual(self.target.start, start)
+            if code in ("CCCL", "CHCL"):
+                section = self.request("get-section")
+                self.assertIn(",fail,", self.target.reply("?set-configuration,SKARAB_5"))
+                self.assertEqual(self.request("get-section"), section)
             self.request("set-configuration,SKARAB_1")
             self.assertEqual(self.target.start, 0)
         self.assertIn(",fail,", self.target.reply("?set-receiver,KKG"))
 
     def test_nodding(self):
+        default = ["0", "7"] + list(map(str, range(7)))
+        self.assertEqual(self.request("get-enabled-feeds"), default)
         self.request("freeze-calibration")
         for pair, feeds in (("6,2", [6, 2]), ("2,6", [2, 6]), ("6,0", [6, 0]),
                             ("0,0", [0]), ("5,5", [5]), ("7,7", list(range(7)))):
             self.request("set-enable," + pair)
+            self.assertEqual(self.request("get-enabled-feeds"), ["1", str(len(feeds))] + list(map(str, feeds)))
             powers = [1000 + 10*f + i for f in feeds for i in [0, 1]]
             self.assertEqual(list(map(int, self.request("get-tpi,0,0"))), powers)
             self.assertEqual(list(map(int, self.request("get-rms"))), [x-900 for x in powers])
             self.request("start")
             self.request("stop")
         self.request("end-schedule")
+        self.assertEqual(self.request("get-enabled-feeds"), default)
         self.assertEqual(len(self.request("get-tpi,0,0")), 14)
+
+    def test_readback(self):
+        self.assertEqual(self.request("get-section"),
+                         ["SKARAB_1", "KKG", "0", "1400", "2800", "2048", "0", "auto", "valid"])
+        self.request("set-configuration,SKARAB_33")
+        self.assertEqual(self.request("get-section"),
+                         ["SKARAB_33", "KKG", "742", "16", "16", "32768", "3", "auto", "valid"])
+        self.request("set-section,0,400.125375,16,0,2,16,32768")
+        self.assertEqual(self.request("get-section"),
+                         ["SKARAB_33", "KKG", "400.125375", "16", "16", "32768", "2", "manual", "valid"])
+        self.request("set-receiver,CCB")
+        for cmd in ("get-section", "get-enabled-feeds"):
+            self.assertIn(",fail,configuration-required", self.target.reply("?" + cmd))
+        self.target = mock["Frontend"]("Medicina")
+        for cmd in ("get-section", "get-enabled-feeds"):
+            self.assertIn(",fail,unconfigured", self.target.reply("?" + cmd))
+        self.request("set-receiver,XXP")
+        self.request("set-configuration,SKARAB_34")
+        self.assertEqual(self.request("get-enabled-feeds"), ["0", "1", "0"])
+        self.request("freeze-calibration")
+        self.assertIn(",fail,", self.target.reply("?set-enable,7,7"))
+        self.request("set-enable,0,0")
+        self.assertEqual(self.request("get-enabled-feeds"), ["1", "1", "0"])
 
     def test_mark(self):
         self.request("freeze-calibration")

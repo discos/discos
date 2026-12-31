@@ -100,7 +100,7 @@ public:
     void getZero(ACS::doubleSeq& tpi);
     void setTsysRange(const double& freq, const double& bw);
     void saveTsys(const ACS::doubleSeq& tsys, const ACS::doubleSeq& ratio);
-    void getTsys(ACS::doubleSeq& tsys) const;
+    void getTsys(ACS::doubleSeq& tsys);
     SkarabControl::PointingScale prepareScale();
     void verifyPointing();
 
@@ -147,6 +147,9 @@ private:
     void updateDMed(const SkarabControl::DMedChange* change = nullptr);
     std::string receiverCode();
     void verifyReceiver();
+    SkarabControl::FrontendContext frontendContext() const;
+    void verifyFrontend(unsigned long limitUs = 0);
+    void checkInitialized(bool allowReselection) const;
     void logWindow(const SkarabControl::ReceiverBand& band, double first, double width, bool manual);
     void checkReceiverBands(const SkarabControl::ReceiverBand& band, bool initializing);
     double m_receiverLO[MAX_SECTION_NUMBER] = {};

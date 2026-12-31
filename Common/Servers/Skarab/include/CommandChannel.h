@@ -3,6 +3,7 @@
 
 #include <ace/SOCK_Stream.h>
 #include <DiscosBackendProtocol>
+#include "BackendState.h"
 #include <chrono>
 #include <cstdint>
 #include <stdexcept>
@@ -14,8 +15,11 @@ namespace SkarabControl {
 class Error : public std::runtime_error {
 public:
     enum Kind { Connection, Timeout, Socket, Malformed, Mismatch, Rejected, BadRequest };
-    Error(Kind kind, const std::string& reason) : std::runtime_error(reason), kind(kind) {}
+    Error(Kind kind, const std::string& reason, const std::string& failure = {})
+        : std::runtime_error(reason), kind(kind), failure(failure) {}
     const Kind kind;
+    // Only the payload of a matching, single-argument "fail" reply.
+    const std::string failure;
 };
 
 struct Reply {
@@ -26,6 +30,8 @@ struct Reply {
     std::uint32_t accumulations = 0;
     double seconds = 0;
     double ddcOffsetMHz = 0;
+    Section section{};
+    std::vector<long> feeds;
 };
 
 // One outstanding request at a time, serialized by CCommandLine's secure area.
@@ -39,6 +45,9 @@ public:
     bool legacySimulator() const { return version == "1.2"; }
     void close() { if (connected()) socket.close(); }
     void open(const char* host, unsigned short port, unsigned long connectUs, unsigned long commandUs);
+    // The pointing socket instead opens with a known context to verify directly.
+    void openControl(const char* host, unsigned short port, unsigned long connectUs, unsigned long commandUs);
+    void verifyContext(const FrontendContext& context, unsigned long commandUs);
     Reply exchange(DiscosBackend::Message request, unsigned long commandUs, size_t inputs = 0);
 
 private:

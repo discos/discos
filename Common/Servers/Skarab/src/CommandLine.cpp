@@ -128,7 +128,10 @@ void CCommandLine::endSchedule()
     }
     m_state.ended();
     m_stopConfirmed = true;
-    if (m_SkarabInitialized) selectInputs({7, 7});
+    if (m_SkarabInitialized) {
+        selectInputs({7, 7});
+        verifyFrontend();
+    }
     ACS_LOG(LM_FULL_INFO,"CCommandLine::endSchedule()",(LM_NOTICE,"SKARAB_SCHEDULE_ENDED"));
 }
 
@@ -427,6 +430,7 @@ void CCommandLine::setConfiguration(const long& inputId,const double& freq,const
         m_calibration.reset();
         logWindow(*band, freq, m_bandWidth[first], true);
         m_customFrequency = true;
+        verifyFrontend();
         refreshIntegration(0);
         logDdcOffset();
     } catch (...) {
@@ -599,12 +603,38 @@ void CCommandLine::logWindow(const SkarabControl::ReceiverBand& band, double fir
     }
 }
 
+SkarabControl::FrontendContext CCommandLine::frontendContext() const
+{
+    // The catalog uses 3 for Full Stokes, set-section sends 2. XXP only
+    // swaps the electrical polarizations, not the global firmware mode.
+    return {
+        {m_activeSetup, (const char*)m_recstr, m_frequency[0], m_bandWidth[0], m_sampleRate[0],
+         m_bins[0], m_stokes ? (m_customFrequency ? 2 : 3) : 0, m_customFrequency},
+        m_state.enabledSession, m_selection, m_inputsNumber, m_channel.legacySimulator()
+    };
+}
+
+void CCommandLine::verifyFrontend(unsigned long limitUs)
+{
+    if (m_channel.legacySimulator()) return;
+    const unsigned long timeout = m_configuration->getCommandLineTimeout();
+    try {
+        m_channel.verifyContext(frontendContext(), limitUs ? std::min(timeout, limitUs) : timeout);
+        m_state.selectionUnknown = false;
+    } catch (const SkarabControl::Error& ex) {
+        // A transport failure revokes the scale in reportCommandError and
+        // requires a full check on reconnect. A conflicting or unavailable
+        // readback on a live connection requires a fresh initialize.
+        if (m_channel.connected()) invalidateConfiguration();
+        reportCommandError("CCommandLine::verifyFrontend()", "verify-context", ex);
+    }
+}
+
 void CCommandLine::verifyHeader()
 {
     requireIdleTransfer();
-    requireInitialized();
     refreshStatus(true);
-    requireInitialized();
+    checkInitialized(false);
 }
 
 void CCommandLine::setup(const char *conf)
@@ -667,10 +697,11 @@ void CCommandLine::setup(const char *conf)
         initializeConfiguration(setup, start, sampleRate);
         m_configuredInputs = setup.sections;
         m_activeSetup = conf;
+        selectInputs({7, 7});
+        verifyFrontend();
         refreshIntegration(0);
         logDdcOffset();
         loadAttenuations();
-        selectInputs({7, 7});
     } catch (...) {
         invalidateConfiguration();
         ACS_LOG(LM_FULL_INFO,"CCommandLine::setup()",
@@ -750,6 +781,7 @@ void CCommandLine::setEnabled(const ACS::longSeq& en)
     }
     m_state.enabled();
     selectInputs(selection);
+    verifyFrontend();
     ACS_LOG(LM_FULL_INFO,"CCommandLine::setEnabled()",
             (LM_NOTICE,"SKARAB_FEEDS_ENABLED first=%ld second=%ld inputs=%ld",
              static_cast<long>(en[0]),static_cast<long>(en[1]),m_inputsNumber));
@@ -892,6 +924,10 @@ void CCommandLine::refreshStatus(bool verify, unsigned long limitUs)
     if (!m_state.observeFrontend(state, reply.acquiring)) {
         invalidateConfiguration();
     }
+    if (m_SkarabInitialized && !m_channel.legacySimulator() && reply.acquiring != m_state.enabledSession) {
+        _IRA_LOGFILTER_LOG(LM_ERROR, "CCommandLine::refreshStatus()", "SKARAB_SESSION_MISMATCH");
+        invalidateConfiguration();
+    }
     if (m_state.dataError || m_state.selectionUnknown) m_calibration.reset();
     if (m_state.dataError) {
         _IRA_LOGFILTER_LOG(LM_ERROR, "CCommandLine::refreshStatus()", "SKARAB_REPORTED_ERROR");
@@ -907,6 +943,7 @@ void CCommandLine::refreshStatus(bool verify, unsigned long limitUs)
             return;
         }
         verifyReceiver();
+        verifyFrontend(limitUs);
         if (!m_channel.legacySimulator()) refreshIntegration(0, limitUs);
         if (!m_state.transferring()) loadAttenuations();
         m_verifySetup = false;
@@ -921,12 +958,13 @@ void CCommandLine::getSampleRate(ACS::doubleSeq& sr) const
     }
 }
 
-void CCommandLine::getTsys(ACS::doubleSeq& tsys) const
+void CCommandLine::getTsys(ACS::doubleSeq& tsys)
 {
-    tsys.length(m_inputsNumber);
-    for (int i=0;i<m_inputsNumber;i++) {
-        tsys[i] = m_calibration.temperature(m_selection.physical(i));
+    if (m_calibration.populated()) {
+        requireInitialized();
+        verifyReceiver();
     }
+    m_calibration.temperatures(m_selection, m_inputsNumber, tsys);
 }
 
 void CCommandLine::getBins(ACS::longSeq& bins) const
@@ -1044,9 +1082,17 @@ void CCommandLine::saveTsys(const ACS::doubleSeq& tsys,const ACS::doubleSeq& rat
 {
     // IDL declares no application exception. Reject atomically and fail
     // closed at the pointing boundary, where TXError is available.
-    if (!m_SkarabInitialized || m_state.selectionUnknown || m_verifySetup ||
-        m_state.transfer == Transfer::Sampling ||
-        !m_calibration.save(m_selection, m_inputsNumber, tsys, ratio)) {
+    bool usable = m_SkarabInitialized && !m_state.selectionUnknown && !m_verifySetup &&
+                  m_state.transfer != Transfer::Sampling;
+    if (usable) {
+        try {
+            verifyReceiver();
+            verifyFrontend();
+        } catch (ACSErr::ACSbaseExImpl&) {
+            usable = false;
+        }
+    }
+    if (!usable || !m_calibration.save(m_selection, m_inputsNumber, tsys, ratio)) {
         m_calibration.reset();
         ACS_LOG(LM_FULL_INFO, "CCommandLine::saveTsys()", (LM_ERROR, "SKARAB_INVALID_CALIBRATION inputs=%ld", m_inputsNumber));
         return;
@@ -1064,7 +1110,9 @@ void CCommandLine::saveTsys(const ACS::doubleSeq& tsys,const ACS::doubleSeq& rat
 
 SkarabControl::PointingScale CCommandLine::prepareScale()
 {
-    return m_calibration.prepare(m_selection, m_stokes);
+    auto scale = m_calibration.prepare(m_selection, m_stokes);
+    scale.context = frontendContext();
+    return scale;
 }
 
 void CCommandLine::verifyPointing()
@@ -1104,7 +1152,14 @@ void CCommandLine::checkIdle()
 
 void CCommandLine::requireInitialized(bool allowReselection)
 {
-    if (m_SkarabInitialized && m_verifySetup) refreshStatus(true);
+    const bool refresh = m_SkarabInitialized && m_verifySetup;
+    if (refresh) refreshStatus(true);
+    checkInitialized(allowReselection);
+    if (!refresh && !m_state.selectionUnknown) verifyFrontend();
+}
+
+void CCommandLine::checkInitialized(bool allowReselection) const
+{
     if (m_state.selectionUnknown && !allowReselection) {
         _EXCPT(ComponentErrors::NotAllowedExImpl, impl, "CCommandLine::requireInitialized()");
         impl.setReason("SKARAB feed selection unknown. Repeat enable or complete end-schedule");
@@ -1117,12 +1172,13 @@ void CCommandLine::requireInitialized(bool allowReselection)
 
 void CCommandLine::reportCommandError(const char* routine, const std::string& command, const SkarabControl::Error& error)
 {
+    if (command == "status" || command == "get-configuration" || command == "get-integration")
+        m_calibration.reset();
     if (!m_channel.connected()) {
         m_calibration.reset();
         m_state.connectionLost();
-        // get-configuration only identifies the named mode. After a lost
-        // connection it cannot confirm the IF programmed via set-section.
-        if (m_customFrequency) {
+        // Only the 1.2 simulator cannot confirm a manual IF on reconnect.
+        if (m_customFrequency && m_channel.legacySimulator()) {
             invalidateConfiguration();
             _IRA_LOGFILTER_LOG(LM_WARNING, routine, "SKARAB_CUSTOM_IF_REQUIRES_INITIALIZE");
         }
@@ -1164,11 +1220,13 @@ void CCommandLine::openChannel(unsigned long limitUs)
     const unsigned long connect = m_configuration->getConnectTimeout();
     const unsigned long greeting = m_configuration->getCommandLineTimeout();
     try {
-        m_channel.open((const char*)m_configuration->getAddress(), m_configuration->getPort(),
-                       limitUs ? std::min(connect, limitUs) : connect,
-                       limitUs ? std::min(greeting, limitUs) : greeting);
+        const bool legacy = m_channel.legacySimulator();
+        m_channel.openControl((const char*)m_configuration->getAddress(), m_configuration->getPort(),
+                              limitUs ? std::min(connect, limitUs) : connect,
+                              limitUs ? std::min(greeting, limitUs) : greeting);
+        if (legacy != m_channel.legacySimulator() && m_SkarabInitialized) invalidateConfiguration();
     } catch (const SkarabControl::Error& ex) {
-        reportCommandError("CCommandLine::openChannel()", "connect/version", ex);
+        reportCommandError("CCommandLine::openChannel()", "connect/probe", ex);
     }
     m_state.commandError = false;
 }

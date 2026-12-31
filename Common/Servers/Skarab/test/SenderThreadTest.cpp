@@ -77,7 +77,7 @@ struct Values : std::vector<double> {
     size_t length() const { return size(); }
 };
 
-void testFeed(SkarabControl::FeedSelection selected, long expected, bool stokes)
+void testFeed(SkarabControl::FeedSelection selected, long expected, bool stokes, bool swapped = false)
 {
     ACE_SOCK_Acceptor listener;
     ACE_INET_Addr address(static_cast<unsigned short>(0), "127.0.0.1");
@@ -96,7 +96,10 @@ void testFeed(SkarabControl::FeedSelection selected, long expected, bool stokes)
         const long input = stokes ? 2*i : i;
         sections[i] = {selected.feed(input), 1, {selected.chain(input), 0}, i};
     }
-    sender.preparePointing(header, sections, calibration.prepare(selected, stokes));
+    auto scale = calibration.prepare(selected, stokes);
+    scale.context = {{stokes ? "SKARAB_33" : "SKARAB_34", "KKG", 742, 16, 16,
+                      stokes ? 32768 : 65536, stokes ? 3 : 0, false}, true, selected, 4, false};
+    sender.preparePointing(header, sections, scale);
     assert(sink.inputs == (stokes ? 1 : 2));
     std::thread worker([&] {
         ACE_SOCK_Stream peer;
@@ -106,17 +109,42 @@ void testFeed(SkarabControl::FeedSelection selected, long expected, bool stokes)
             assert(peer.send_n(msg.data(), msg.size(), MSG_NOSIGNAL, &timeout) == ssize_t(msg.size()));
         };
         send("!version,ok,1.6.3\r\n");
-        const std::string query = "?get-calibration-data," + std::to_string(expected) + "\r\n";
-        std::string input(query.size(), ' ');
-        assert(peer.recv_n(&input[0], input.size(), &timeout) == ssize_t(query.size()));
-        assert(input == query);
-        const auto now = IRA::CIRATools::getACSTime() - ACSTIME2UNIXEPOCHOFFSET;
-        send("!get-calibration-data,ok," + std::to_string(now) + ",1600,1610\r\n");
+        auto receive = [&](const std::string& query) {
+            std::string input(query.size(), ' ');
+            assert(peer.recv_n(&input[0], input.size(), &timeout) == ssize_t(query.size()));
+            assert(input == query);
+        };
+        receive("?get-section\r\n");
+        send(stokes ? "!get-section,ok,SKARAB_33,KKG,742,16,16,32768,3,auto,valid\r\n"
+                    : "!get-section,ok,SKARAB_34,KKG,742,16,16,65536,0,auto,valid\r\n");
+        receive("?get-enabled-feeds\r\n");
+        send("!get-enabled-feeds,ok,1,2," + std::to_string(swapped ? selected.second : selected.first)
+             + "," + std::to_string(swapped ? selected.first : selected.second) + "\r\n");
+        if (swapped) {
+            char byte;
+            assert(peer.recv(&byte, 1, &timeout) == 0);
+        } else {
+            // Both samples must share one verified connection.
+            for (int i = 0; i < 2; ++i) {
+                receive("?get-calibration-data," + std::to_string(expected) + "\r\n");
+                const auto now = IRA::CIRATools::getACSTime() - ACSTIME2UNIXEPOCHOFFSET;
+                send("!get-calibration-data,ok," + std::to_string(now) + ",1600,1610\r\n");
+            }
+        }
         peer.close();
     });
     sender.startPointing(0);
     sender.runLoop();
+    sender.runLoop();
     worker.join();
+    if (swapped) {
+        assert(sink.samples.empty() && !scale.valid() && !calibration.populated());
+        assert(calibration.temperature(12) == 0 && !calibration.valid(4));
+        calibration.revoke();
+        assert(!calibration.populated());
+        listener.close();
+        return;
+    }
     assert(sink.samples.at(0) == (expected == selected.first ? 800 : 1200));
     if (!stokes) assert(sink.samples.at(1) == (expected == selected.first ? 3220 : 6440));
     sink.samples.clear();
@@ -133,5 +161,6 @@ int main()
     testFeed({2, 6}, 2, false);
     testFeed({6, 0}, 0, false);
     testFeed({6, 0}, 0, true);
+    testFeed({6, 2}, 6, true, true);
     std::cout << "SKARAB pointing sender tests passed\n";
 }

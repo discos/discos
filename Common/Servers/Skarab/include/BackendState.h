@@ -126,6 +126,21 @@ struct FeedSelection {
     long section(long i, bool stokes) const { return stokes ? i / 2 : i; }
 };
 
+struct Section {
+    std::string profile, receiver;
+    double startMHz, bandwidthMHz, sampleRateMHz;
+    long bins, polarization;
+    bool manual;
+};
+
+struct FrontendContext {
+    Section section;
+    bool active;
+    FeedSelection selection;
+    long inputs;
+    bool legacy;
+};
+
 // TotalPower numbers inputs independently of the current SKARAB selection.
 // Never guess a channel when the station mapping is incomplete or ambiguous.
 template<class Sequence>

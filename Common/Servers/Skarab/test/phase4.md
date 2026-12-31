@@ -1,6 +1,6 @@
 # SKARAB · Fase 4
 
-## Esito della campagna su discos-dev · 28–30 dicembre 2026
+## Esito della campagna fino alla 4F su discos-dev · 28–30 dicembre 2026
 
 **Campagna su simulatore conclusa e ambienti ripristinati.** Gavino è tornato
 su TotalPower e CalibrationTool. SKARAB ha ripreso a comunicare con il
@@ -33,11 +33,10 @@ frequenza di campionamento per tutte le 306 combinazioni ricevitore/profilo.
    il Summary combina l'inizio RF utile con la larghezza digitale.
    Per KKG usare LO e SECTION TABLE per la griglia e RF INPUTS per la banda
    utile. Questi file non misurano la perdita di spettri reali.
-3. **Integrazione con il frontend.** Il frontend aggiornato espone
-   `get-section` e `get-enabled-feeds`. Resta da integrarli nel componente
-   DISCOS e verificare geometria e ordine dei feed dopo riconnessione,
-   prima di riutilizzare i fattori di calibrazione. Mantenere una prova
-   di compatibilità con il simulatore 1.2.
+3. **Integrazione con il frontend.** Il [collaudo ACS della fase 4G](#collaudo-acs-4g)
+   ha verificato la compatibilità con il simulatore 1.2, la riconnessione
+   e il puntamento con il mock 1.6.3. Restano da misurare le prestazioni
+   del frontend su hardware.
 4. **Verifiche in stazione.** Restano da confermare il cablaggio XXP,
    lo zero ADC, la validità della conversione su banda ristretta e la
    sincronizzazione tra spettri e metadati. Le prove Medicina hanno
@@ -1299,9 +1298,10 @@ registrava.
   nuova misura, invalida i fattori precedenti ed è vietato durante il campionamento.
 - Prima di puntare serve una Tsys valida sul feed usato e livelli confermati.
   Ripetere la misura dopo variazioni dei livelli interessati, perdita di
-  connessione, cambio di profilo o IF. Dopo una disconnessione in sessione
-  confermare di nuovo la selezione con `enable` o chiudere con `endSchedule`.
-  Se la IF era personalizzata ripetere anche `initialize` e `setSection`.
+  connessione di controllo, cambio di profilo o IF. Con il simulatore 1.2
+  dopo una disconnessione in sessione confermare la selezione con `enable`
+  o chiudere con `endSchedule`. Se la IF era personalizzata ripetere anche
+  `initialize` e `setSection`.
   Il solo riordino conserva i fattori per coppia fisica. La lettura
   `systemTemperature` restituisce zero per ingressi senza misura e −1 per
   la sentinella dello Scheduler. Una nuova misura sostituisce la precedente.
@@ -1310,6 +1310,152 @@ registrava.
   IF0 RCP e IF1 LCP. Gli identificativi DIMED restano quelli elettrici
   della scheda 8. La mappa dei comandi DIMED L/R va confermata sul cablaggio
   prima di qualsiasi uso reale. Le scritture di produzione restano disabilitate.
+
+## Fase 4G · Verifica della configurazione del frontend
+
+Queste modifiche sono successive al collaudo ACS del 28–30 dicembre.
+All'apertura di ogni connessione di controllo il componente legge il saluto
+e interroga `get-section` e `get-enabled-feeds`. Un errore di stato documentato,
+come `unconfigured`, conferma la disponibilità del comando senza fornire dati
+utilizzabili. Solo la risposta `fail,invalid command 'nome-comando'` con il
+nome corrispondente identifica un comando assente. I frontend privi anche
+di una sola lettura richiedono un aggiornamento. Il simulatore con saluto
+esattamente `1.2` conserva il percorso precedente e non riceve i due comandi.
+
+Il controllo confronta il profilo, il ricevitore, la IF nominale, la banda,
+il sample rate, i bin, il codice di polarizzazione e l'origine della finestra.
+Per Stokes il catalogo usa 3 e il comando manuale invia 2. La tolleranza
+sull'inizio IF è 10⁻⁹ MHz. `get-ddcoffset` rimane diagnostico e la griglia
+nominale resta invariata. Il controllo della selezione distingue una sessione
+attiva dalla mappa a riposo e confronta gli identificativi fisici in ordine.
+Per N feed occorrono 2N misure ADC anche in Stokes.
+
+Le letture si ripetono dopo l'inizializzazione, il cambio IF, la selezione
+dei feed e la chiusura della sessione. Vengono controllate anche durante
+la supervisione, prima delle letture di potenza, alla pubblicazione e al
+riutilizzo delle Tsys, alla preparazione dell'header e alla ripresa del
+trasferimento. Rimangono i controlli di IF, LO e polarizzazione sul Boss.
+Il sender di CalibrationTool verifica la propria connessione all'apertura
+e a ogni riconnessione. A regime continua a chiedere un solo campione per ciclo.
+
+Una discrepanza verificata sul canale di controllo invalida la configurazione.
+Chiudere l'eventuale sessione, reinizializzare e ripetere la calibrazione.
+Dopo una perdita della connessione di controllo, anche se la configurazione
+e l'ordine dei feed vengono riconfermati, occorre una nuova Tsys. Se il sender
+non può confermare il contesto, interrompe il puntamento e revoca i fattori.
+Le due interrogazioni sono indipendenti. Durante una misura serve un solo
+client di scrittura per evitare modifiche fra le letture.
+
+### Collaudo locale 4G
+
+- Superati i test C++ di stato, TCP, DIMED e sender, i sei test Python,
+  i quattro cataloghi e i 306 confronti nominali. Le prove TCP includono
+  scambio dei feed a parità di lunghezza, risposte malformate, supporto
+  parziale, timeout, disconnessione e compatibilità 1.2.
+- Prova supplementare su loopback con il client C++ e il frontend
+  `discos_backend` a `4da97c0`. Un adattatore Python 3 temporaneo ha
+  eseguito il dispatcher con schede e processi di acquisizione simulati.
+  Accettate 102 combinazioni SRT e 196 Medicina. Confermati gli otto
+  rifiuti previsti per CCCL e CHCL. Verificati anche 400,125375 MHz
+  manuali, selezione, riconnessione, TPI, RMS e fine sessione.
+  La suite `run_tests unit` ha registrato 296 successi e 3 test saltati.
+- Prova isolata di `CommandLine.cpp` con servizi ACS sostituiti da stub
+  temporanei e mock su loopback. Verificati il riordino richiesto, il
+  rifiuto del riordino esterno, il cambio IF e LO, la revoca della scala
+  e la riconnessione con selezione invariata e modificata. Il saluto 1.2
+  è stato simulato. Restano da misurare latenza e cadenza su hardware.
+
+### Collaudo ACS 4G
+
+**SRT simulato su `discos-dev`, istanza 0, 30–31 dicembre 2026.**
+Collaudo ACS 4G concluso con esito positivo. Le prove funzionali e le
+verifiche di ripristino fino alla 4G.7F sono superate. SRT è tornato sul
+simulatore originale con la libreria 4G.
+
+**4G.2–4G.4 · Installazione e connessione.** La compilazione ACS è riuscita.
+La libreria compilata e quella installata avevano lo stesso SHA256
+(`affd5a7f851cb83497e7f432994afbc8c5a8ec17279bb0eab9e24c5db0b6bec4`).
+Sul simulatore 1.2 alla porta 12803, `SKARAB_34` con KKG ha esposto 14
+ingressi e 14 sezioni, IF 742 MHz, banda 16 MHz e integrazione 40 ms.
+Sul mock 1.6.3 alla porta 18003, entrambe le letture iniziali hanno
+restituito `fail,unconfigured`. Dopo l'inizializzazione di `SKARAB_33`
+il frontend ha confermato prima i sette feed a riposo e poi la selezione
+attiva [6, 2], con quattro ingressi e due sezioni Stokes.
+
+Durante la commutazione, il file XML e il campo `Port` letto con
+`get_DAO_Servant("alma/BACKENDS/Skarab").get_long("Port")` indicavano
+18003. Sia `get_DAO()` sia `cdbRead -raw` restituivano ancora 12803,
+con e senza slash iniziale. Il componente si è collegato a 18003.
+Dopo il ripristino di XML e DAO a 12803, la connessione attiva è rimasta
+sul mock. La causa della divergenza tra le letture resta da chiarire.
+
+**4G.5 · Canale di controllo.** Le prove usavano `SKARAB_33`, feed [6, 2]
+e quattro Tsys valide. L'integrazione pubblicata era 39 ms.
+
+| Prova | Evidenza | Esito |
+|---|---|---|
+| 5B–5C, perdita TCP con selezione invariata | Da 33108 a 33174. Dopo una completion transitoria (20, 5), la seconda lettura di stato è riuscita a 1,003 s. | Riconfermati profilo, feed e integrazione senza ripetere i comandi di configurazione. Quattro Tsys azzerate, TPI e RMS corretti. La nuova calibrazione ha riprodotto i riferimenti. |
+| 5D–5E, inversione esterna a connessione attiva | [6, 2] → [2, 6]. Errore 2005/7 con causa 2005/8, indice 0, atteso 6 e ricevuto 2. | Nessuna richiesta TPI. Configurazione invalidata. Dopo `endSchedule()` e reinizializzazione, nessuna Tsys residua sui 14 ingressi. Ricalibrazione riuscita. |
+| 5F, inversione durante la disconnessione | Il client 33349 ha invertito i feed dopo la chiusura di 33174 e prima dell'apertura di 33350. Errori 2005/1 e poi 2005/7. | Nessuna richiesta TPI. Ingressi, sezioni e integrazione azzerati, Tsys vuote. La sessione remota è rimasta attiva fino a `endSchedule()`. |
+
+**4G.6B–6E · Puntamento con CalibrationTool.** Due cross scan di 3c286
+con KKG, `SKARAB_2` Stokes, feed [2, 6], device 0 e integrazione 40 ms.
+Il confronto tra log TCP e file CT ha usato il feed 2, IF 0, con
+1,10955057684279 K/count. I file sono `20261231-074620-Maintenance-3c286.dat`
+e `20261231-074811-Maintenance-3c286.dat`.
+
+| Scan | Asse | Porta client | Campioni | Frequenza (Hz) | Periodo medio (ms) | Errore massimo (K) |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | LAT | 33524 | 294 | 9,79850 | 102,05645 | 0,004990066 |
+| 1 | LON | 33526 | 294 | 9,79924 | 102,04868 | 0,004995102 |
+| 2 | LAT | 33570 | 293 | 9,79217 | 102,12240 | 0,004985731 |
+| 2 | LON | 33572 | 294 | 9,79954 | 102,04559 | 0,004980925 |
+
+Tutti i 1 175 campioni rientrano nella tolleranza di 0,00501 K.
+Il massimo dei 1 171 intervalli interni è stato 102,9681 ms. Su ciascuna
+connessione il sender ha richiesto una sola volta `get-section` e
+`get-enabled-feeds`, in quest'ordine, poi solo `get-calibration-data,2`.
+Le frequenze medie per asse si discostano meno dello 0,05% dal test 8C.
+La durata dei comandi è stata 85,73 e 85,62 s contro 83,60 s in 8C.
+Le misure di cadenza non spiegano la differenza di durata complessiva.
+
+**4G.6F · Protezione del sender.** Con quattro Tsys valide e BulkData
+collegato direttamente a CalibrationTool, `sendHeader()` e `sendData()`
+con avvio differito di 2 s sono riusciti. Il client 33676 ha invertito
+i feed da [2, 6] a [6, 2]. Il sender sulla porta 33680 ha verificato
+sezione e feed e ha chiuso la connessione prima di chiedere campioni.
+Alle 07:54:56.064 `CSenderThread::pollPointing()` ha registrato
+`get-enabled-feeds: index 0 expected 2 got 6`. Il canale di controllo
+33350 non ha interrogato il mock durante l'inversione. Dopo il ripristino
+di [2, 6] e la disconnessione BulkData, le quattro Tsys erano a zero.
+SKARAB ha mantenuto quattro ingressi, due sezioni e 40 ms. CalibrationTool
+era fuori registrazione con `MNG_WARNING`, coerente con la chiusura di un
+flusso senza campioni in `CDataCollection::startStopStage()`.
+
+**4G.7A–7D · Ripristino SRT.** Dopo `endSchedule()`, SKARAB ha riportato
+stato 0, `MNG_FALSE` per `busy` e 14 Tsys azzerate. Il reset ha riportato
+CalibrationTool da `MNG_WARNING` a `MNG_OK`. Lo scheduler è tornato su
+TotalPower. XML e DAO indicavano entrambi `127.0.0.1:12803`. Il container
+ha fermato il monitoraggio, distrutto sender e supervisore ed è uscito
+con codice 0. Al riavvio il processo sulla porta 4042 si è collegato a
+12803 con protocollo 1.2. La libreria caricata e quella installata avevano
+lo stesso inode, 23202224. Lo SHA256 installato coincideva con quello 4G.
+Il mock sulla porta 18003 non aveva connessioni attive.
+
+**4G.7E · Arresto del mock temporaneo.** La verifica finale con `ss` e
+`ps` ha confermato che la porta 18003 era libera e il processo del mock
+(PID 15281) era terminato. SkarabContainer (PID 327) manteneva la stessa
+connessione TCP da `127.0.0.1:47362` al simulatore originale su
+`127.0.0.1:12803`.
+
+**4G.7F · Verifica finale ACS.** `final-check.py` è terminato con codice 0.
+Gavino era in `MNG_OK`, senza schedule, con scan e subscan a zero, progetto
+`Maintenance`, device 0, TotalPower e CalibrationTool. Il ricevitore era
+KKG in modalità `SINGLEDISH`. Il simulatore riportava `SKARAB_34` e il
+componente ACS era a riposo, con integrazione, ingressi e sezioni a zero
+e Tsys vuote. TotalPower era libero, con stato 448 e 14 attenuazioni a
+7 dB. CalibrationTool era in `MNG_OK`, device 0, fuori registrazione.
+Il DAO confermava `127.0.0.1:12803`.
 
 ## Verifiche ripetibili
 
@@ -1330,7 +1476,7 @@ Dopo aver esaminato un cambio dei YAML, aggiungere `--generate-bands`
 per aggiornare la tabella e controllare il diff. Il controllo confronta
 i valori nominali anche per i casi che DISCOS rifiuta in fase di setup.
 
-**Esiti locali.** Superati i test C++ di stato, TCP, DIMED e sender,
+**Esiti locali precedenti alla 4G.** Superati i test C++ di stato, TCP, DIMED e sender,
 i cinque test Python, i quattro cataloghi e i 306 confronti nominali.
 Il confronto separato con le sezioni generate dal frontend simulato ha
 dato zero differenze su 306 e sono passati i sei test ricevitore del frontend.

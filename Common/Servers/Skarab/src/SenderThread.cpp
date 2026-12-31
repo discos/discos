@@ -114,8 +114,15 @@ void CSenderThread::stopPointing()
 ACS::Time CSenderThread::readPointingSample(double (&power)[2])
 {
     if (!m_pointingSocket.connected()) {
-        m_pointingSocket.open((const char*)m_configuration->getAddress(), m_configuration->getPort(),
-                              pointingTimeoutUs, pointingTimeoutUs);
+        try {
+            m_pointingSocket.open((const char*)m_configuration->getAddress(), m_configuration->getPort(),
+                                  pointingTimeoutUs, pointingTimeoutUs);
+            m_pointingSocket.verifyContext(m_scale.context, pointingTimeoutUs);
+        } catch (...) {
+            m_scale.expire();
+            m_pointingActive = false;
+            throw;
+        }
     }
     const ACS::Time before = IRA::CIRATools::getACSTime();
     const auto reply = m_pointingSocket.exchange(DiscosBackend::Command::getCalibrationData(m_scale.feed),

@@ -15,9 +15,11 @@ namespace SkarabControl {
 struct PointingScale {
     long feed = -1;
     std::array<double, 2> ratio{};
-    std::shared_ptr<const std::atomic<bool>> current;
+    FrontendContext context{};
+    std::shared_ptr<std::atomic<bool>> current;
 
     bool valid() const { return current && current->load(); }
+    void expire() const { if (current) current->store(false); }
     bool has(long chain) const {
         return valid() && chain >= 0 && chain < 2 && ratio[chain] > 0;
     }
@@ -40,10 +42,13 @@ class Calibration {
     std::array<Entry, MAX_SECTION_NUMBER> entries{};
     std::shared_ptr<std::atomic<bool>> stream;
     long streamFeed = -1;
+    bool expired() const { return stream && !stream->load(); }
 
 public:
     void revoke() {
-        if (stream) stream->store(false);
+        // A sender that could not confirm the frontend on its own socket
+        // has already revoked this calibration. Do not revive it on enable.
+        if (stream && !stream->exchange(false)) entries.fill(Entry{});
         stream.reset();
         streamFeed = -1;
     }
@@ -55,8 +60,24 @@ public:
         entries[physical] = Entry{};
         if (physical / 2 == streamFeed) revoke();
     }
-    double temperature(long physical) const { return entries[physical].tsys; }
-    bool valid(long physical) const { return entries[physical].valid; }
+    double temperature(long physical) const { return expired() ? 0 : entries[physical].tsys; }
+    bool valid(long physical) const { return !expired() && entries[physical].valid; }
+    bool populated() const {
+        if (expired()) return false;
+        for (const auto& entry : entries)
+            if (entry.valid || entry.tsys != 0) return true;
+        return false;
+    }
+    template<class Sequence>
+    void temperatures(FeedSelection selected, long inputs, Sequence& tsys) const {
+        tsys.length(inputs);
+        for (long i = 0; i < inputs; ++i)
+            tsys[i] = entries[selected.physical(i)].tsys;
+        // The sender can revoke the stream while we copy the vector.
+        if (expired()) {
+            for (long i = 0; i < inputs; ++i) tsys[i] = 0;
+        }
+    }
 
     // One publication for the entire logical vector. A failed measurement
     // must not leave the previous factors available for a later pointing.

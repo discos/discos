@@ -57,6 +57,17 @@ class Frontend:
             return self.greeting
         if cmd == "get-configuration":
             result = [self.mode]
+        elif cmd in ("get-section", "get-enabled-feeds"):
+            if args:
+                return "!" + cmd + ",fail,unexpected arguments\r\n"
+            if self.mode == "unconfigured" or self.state == "configuration-required":
+                reason = "unconfigured" if self.mode == "unconfigured" else self.state
+                return "!" + cmd + ",fail," + reason + "\r\n"
+            if cmd == "get-section":
+                result = [self.mode, self.receiver, *(format(x, ".15g") for x in
+                          (self.start, self.bw, self.rate)), self.bins, self.pol, self.origin, "valid"]
+            else:
+                result = [int(self.enabled), len(self.feeds)] + self.feeds
         elif cmd == "status":
             result = [time.time_ns() // 100, self.state, int(self.enabled)]
         elif cmd == "time":
@@ -69,19 +80,29 @@ class Frontend:
                 return "!set-receiver,fail,invalid receiver or active session\r\n"
             if self.receiver != args[0]:
                 self.receiver = args[0]
-                self.state = "configuration-required"
+                if self.mode != "unconfigured" and self.bw != 1400:
+                    self.state = "configuration-required"
         elif cmd == "set-configuration" and args[0] in self.modes and not self.enabled:
             if not self.receiver:
                 return "!set-configuration,fail,select a receiver first\r\n"
+            bw, bins = self.modes[args[0]]
+            start = 0 if bw == 1400 else (sum(self.bands[self.receiver]) - bw) / 2
+            if start < 0:
+                return "!set-configuration,fail,negative IF start\r\n"
             self.mode = args[0]
-            self.bw, self.bins = self.modes[self.mode]
-            self.start = 0 if self.bw == 1400 else (sum(self.bands[self.receiver]) - self.bw) / 2
+            self.bw, self.bins, self.start = bw, bins, start
+            profile = int(self.mode.split("_")[1])
+            self.pol = 3 if profile in (2, 4) or (profile >= 11 and profile % 2) else 0
+            self.origin = "auto"
+            self.rate = 2800 if self.bw == 1400 else self.bw
             self.state = "calibration-required"
             self.count = 2000 if self.bw == 1400 else 24
         elif cmd == "set-section" and len(args) == 7 and not self.enabled:
             if (float(args[2]), int(args[6])) != self.modes[self.mode]:
                 return "!set-section,fail,unexpected mode change\r\n"
             self.start = float(args[1])
+            self.origin = "manual"
+            self.pol = int(args[4])
             self.state = "calibration-required"
             self.count = 24
         elif cmd == "get-ddcoffset":
@@ -93,7 +114,7 @@ class Frontend:
         elif cmd == "freeze-calibration":
             self.state = "ready"
         elif cmd == "set-enable" and self.state == "ready":
-            if len(args) != 2 or (args != ["7", "7"] and
+            if len(args) != 2 or (not (args == ["7", "7"] and len(self.all_feeds) == 7) and
                                   not all(x.isdigit() and int(x) in self.all_feeds for x in args)):
                 return "!set-enable,fail,invalid feeds\r\n"
             self.feeds = self.all_feeds if args == ["7", "7"] else list(dict.fromkeys(map(int, args)))

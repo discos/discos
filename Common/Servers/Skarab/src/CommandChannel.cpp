@@ -1,6 +1,7 @@
 #include "CommandChannel.h"
 #include "Common.h"
 #include <ace/SOCK_Connector.h>
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <sstream>
@@ -33,6 +34,46 @@ T number(const std::string& field)
     if (!(input >> value) || !(input >> std::ws).eof())
         throw Error(Error::Malformed, "invalid numeric field: " + field);
     return value;
+}
+
+long unsignedField(const std::string& field)
+{
+    if (field.empty() || field.find_first_not_of("0123456789") != std::string::npos)
+        throw Error(Error::Malformed, "invalid unsigned integer: " + field);
+    return number<long>(field);
+}
+
+void decodeSection(Reply& reply)
+{
+    const auto& f = reply.fields;
+    if (f.size() != 9 || f[0].empty() || f[1].empty() ||
+        (f[7] != "auto" && f[7] != "manual") || f[8] != "valid")
+        throw Error(Error::Malformed, "invalid get-section fields");
+    for (const auto& field : f)
+        if (field.find_first_of(" \t\v\f") != std::string::npos)
+            throw Error(Error::Malformed, "whitespace in get-section");
+    reply.section = {f[0], f[1], number<double>(f[2]), number<double>(f[3]), number<double>(f[4]),
+                     unsignedField(f[5]), unsignedField(f[6]), f[7] == "manual"};
+    const auto& s = reply.section;
+    if (!std::isfinite(s.startMHz) || !std::isfinite(s.bandwidthMHz) || !std::isfinite(s.sampleRateMHz) ||
+        s.startMHz < 0 || s.bandwidthMHz <= 0 || s.startMHz + s.bandwidthMHz > 1400 ||
+        s.sampleRateMHz <= 0 || !s.bins || s.polarization > 3)
+        throw Error(Error::Malformed, "invalid nominal section geometry");
+}
+
+void decodeFeeds(Reply& reply)
+{
+    const auto& f = reply.fields;
+    if (f.size() < 3 || f.size() > 9 || (f[0] != "0" && f[0] != "1") ||
+        unsignedField(f[1]) != static_cast<long>(f.size() - 2))
+        throw Error(Error::Malformed, "invalid get-enabled-feeds flag or count");
+    reply.acquiring = f[0] == "1";
+    for (size_t i = 2; i < f.size(); ++i) {
+        const long id = unsignedField(f[i]);
+        if (id > 6 || std::find(reply.feeds.begin(), reply.feeds.end(), id) != reply.feeds.end())
+            throw Error(Error::Malformed, "invalid or repeated physical feed");
+        reply.feeds.push_back(id);
+    }
 }
 
 std::uint64_t parseUnixTicks(const std::string& field)
@@ -71,7 +112,8 @@ Reply decode(const std::string& line, DiscosBackend::Message request, size_t inp
         for (size_t i = 0; i < fields.size(); ++i)
             reason += (i == 0 ? ": " : ",") + fields[i];
         if (!matches) throw Error(Error::Mismatch, "unexpected reply " + message.get_name() + ": " + reason);
-        throw Error(Error::Rejected, reason);
+        throw Error(Error::Rejected, reason, message.get_code() == DiscosBackend::FAIL && fields.size() == 1
+                    ? fields.front() : "");
     }
     if (!matches) throw Error(Error::Mismatch, "unexpected reply " + message.get_name());
 
@@ -88,6 +130,10 @@ Reply decode(const std::string& line, DiscosBackend::Message request, size_t inp
                 throw Error(Error::Malformed, "invalid status or acquiring flag");
             result.acquiring = fields[2] == "1";
         }
+    } else if (name == "get-section") {
+        decodeSection(result);
+    } else if (name == "get-enabled-feeds") {
+        decodeFeeds(result);
     } else if (name == "get-integration") {
         if (fields.size() != 2 || fields[0].find_first_not_of("0123456789") != std::string::npos)
             throw Error(Error::Malformed, "expected acc_len and effective seconds");
@@ -166,6 +212,71 @@ void Channel::open(const char* host, unsigned short port, unsigned long connectU
     } catch (...) {
         close();
         throw;
+    }
+}
+
+void Channel::openControl(const char* host, unsigned short port, unsigned long connectUs, unsigned long commandUs)
+{
+    open(host, port, connectUs, commandUs);
+    if (legacySimulator()) return;
+    try {
+        // A state failure establishes support, but supplies no usable geometry.
+        // Never reuse probe data or infer legacy support from an I/O failure.
+        std::string missing;
+        for (const std::string name : {"get-section", "get-enabled-feeds"}) {
+            try {
+                exchange(DiscosBackend::Message(DiscosBackend::REQUEST, name), commandUs);
+            } catch (const Error& ex) {
+                if (ex.kind != Error::Rejected) throw;
+                const auto& reason = ex.failure;
+                if (reason == "invalid command '" + name + "'") missing += " " + name;
+                else if (reason != "unconfigured" && reason != "configuring" &&
+                         reason != "configuration-required" && reason != "hardware-error" &&
+                         reason != "backend-error" && reason != "feed-selection-uncertain")
+                    throw;
+            }
+        }
+        if (!missing.empty())
+            throw Error(Error::Rejected, "frontend lacks required readback:" + missing);
+    } catch (...) {
+        close();
+        throw;
+    }
+}
+
+void Channel::verifyContext(const FrontendContext& context, unsigned long commandUs)
+{
+    if (!connected()) throw Error(Error::Connection, "cannot verify a closed channel");
+    if (context.legacy != legacySimulator())
+        throw Error(Error::Mismatch, "frontend protocol changed");
+    if (legacySimulator()) return;
+    const auto& expected = context.section;
+    const auto s = exchange(DiscosBackend::Message(DiscosBackend::REQUEST, "get-section"), commandUs).section;
+    // get-section reports the nominal IF with 15 significant digits. No DDS correction.
+    if (s.profile != expected.profile || s.receiver != expected.receiver ||
+        std::abs(s.startMHz - expected.startMHz) > 1e-9 ||
+        s.bandwidthMHz != expected.bandwidthMHz || s.sampleRateMHz != expected.sampleRateMHz ||
+        s.bins != expected.bins || s.polarization != expected.polarization || s.manual != expected.manual) {
+        auto describe = [](const Section& section) {
+            std::ostringstream out;
+            out.imbue(std::locale::classic());
+            out.precision(15);
+            out << section.profile << ',' << section.receiver << ',' << section.startMHz << ','
+                << section.bandwidthMHz << ',' << section.sampleRateMHz << ',' << section.bins << ','
+                << section.polarization << (section.manual ? ",manual" : ",auto");
+            return out.str();
+        };
+        throw Error(Error::Mismatch, "get-section: expected " + describe(expected) + " got " + describe(s));
+    }
+
+    const auto order = exchange(DiscosBackend::Message(DiscosBackend::REQUEST, "get-enabled-feeds"), commandUs);
+    if (order.acquiring != context.active || 2 * static_cast<long>(order.feeds.size()) != context.inputs)
+        throw Error(Error::Mismatch, "get-enabled-feeds: session flag or input count differs from DISCOS");
+    for (size_t i = 0; i < order.feeds.size(); ++i) {
+        const long feed = context.selection.feed(2 * i);
+        if (order.feeds[i] != feed)
+            throw Error(Error::Mismatch, "get-enabled-feeds: index " + std::to_string(i) +
+                        " expected " + std::to_string(feed) + " got " + std::to_string(order.feeds[i]));
     }
 }
 
